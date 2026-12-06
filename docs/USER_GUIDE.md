@@ -686,13 +686,18 @@ tab, or drag it anywhere on the screen; it remembers where you left it. Your own
 **Limits.** Read these before you rely on it:
 
 - Only members running the addon see the board.
-- A post disappears from the board up to six minutes after its leader logs out or reloads. A member who logs in sees
-  the open posts within two minutes at most.
+- A post disappears from the board up to six minutes after its leader logs out. A member who logs in sees open posts
+  within two minutes at most.
 - A post closes by itself after an hour.
-- Nothing is saved. A `/reload` clears your own post and your own application.
+- After `/reload`, the leader resumes their own open post and any incoming applications that are still valid. The
+  original expiry still applies. An application you sent to someone else's group clears when you reload.
 
-**Posting.** Click **New group**, pick the type (Dungeon, Quest or Other), write a title of up to 60 characters and
-say how many Tanks, Heals and DPS you need. You can also set a minimum level and a note of up to 100 characters. The
+**Posting.** Click **New group** and pick the type. For **Dungeon**, click **Choose a dungeon** to filter the five-player
+catalog by name, recommended level, entrance zone or continent. Click a column heading to sort. You can also type part
+of a name in **Title** for suggestions. If you have your own route in mind, choose the general dungeon entry and put the
+details in **Note**. The form suggests a tank, a healer and three DPS, with the leader's declared role and occupied seats accounted
+for. The counter shows how many slots you have and how many you are advertising. You can edit the title and roles,
+set a separate minimum level, and add details in **Note** (up to 100 characters). The
 post shows five seats. A taken seat shows the class icon of a member of your party, with a small mark of the role
 (shield for Tank, cross for Heal, swords for DPS) when it is known: your own declared role, and the role each applicant
 joined as. A free seat shows the role you still need, dimmed. A member who was in your party before you posted has no
