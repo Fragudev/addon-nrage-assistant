@@ -81,6 +81,18 @@ local function ownMembers()
   return math.max(1, ns.Platform.GetGroupSize())
 end
 
+local function declaredRoles()
+  local fields = ns.character and ns.character.profile and ns.character.profile.fields or {}
+  local roles = {}
+  for _, key in ipairs({ "role", "role2" }) do
+    local wire = fields[key] and ns.LfgModel.WireRole(fields[key].value)
+    if wire then
+      roles[#roles + 1] = wire
+    end
+  end
+  return roles
+end
+
 local function openForm(edit)
   local lfg = service()
   local post = lfg and lfg:Status().post
@@ -88,7 +100,7 @@ local function openForm(edit)
     state.form = ViewModel.GroupFormFrom(post)
   else
     edit = false
-    state.form = ViewModel.GroupFormNew(ownMembers(), ns.Platform.IsInRaid())
+    state.form = ViewModel.GroupFormNew(ownMembers(), ns.Platform.IsInRaid(), declaredRoles()[1])
   end
   state.edit, state.page = edit, "form"
   UI.Redraw()
@@ -125,8 +137,12 @@ local function submit()
   closeForm()
 end
 
+local ROLE_ICONS = { tank = "role-tank", heal = "role-heal", dps = "sword" }
+local ROLE_COLORS = { tank = "info", heal = "success", dps = "danger" }
+
 local function stepper(grid, step, form)
   local row = Kit.Row(grid, { gap = 8, align = "center" })
+  Kit.Icon(row, { icon = ROLE_ICONS[step.role], color = ROLE_COLORS[step.role], size = 16, layout = { width = 16 } })
   Kit.Label(row, { text = step.label, color = "dim", layout = { weight = 1 } })
   Kit.Button(row, {
     text = "-",
@@ -149,6 +165,167 @@ local function stepper(grid, step, form)
   })
 end
 
+local function dungeonSummary(dungeon)
+  return L("Recommended levels %s · %s"):format(dungeon.levels, dungeon.zone)
+end
+
+local function openDungeonPicker(form)
+  local catalog = form.kind == "raid" and ns.LfgRaids or ns.LfgDungeons
+  local activityLabel = form.kind == "raid" and L("Choose a raid") or L("Choose a dungeon")
+  local width = 780
+  Kit.Modal.Open({
+    title = activityLabel,
+    width = width,
+    build = function(stack)
+      local results
+      local filters, sort = {}, { key = "level" }
+      if form.kind == "raid" then
+        filters.size = form.size
+      end
+      local function drawResults()
+        if not results then
+          return
+        end
+        local rows = {}
+        for _, dungeon in ipairs(catalog.Browse(filters, sort)) do
+          rows[#rows + 1] = {
+            cells = { name = dungeon.name, level = dungeon.levels, zone = dungeon.zone, continent = dungeon.continent },
+            onClick = function()
+              form.title = dungeon.name
+              Kit.Modal.Close()
+              UI.Redraw()
+            end,
+          }
+        end
+        results:Clear()
+        Kit.Table(results, {
+          columns = {
+            { key = "name", title = L("Dungeon"), weight = 3, fit = true, sortable = true },
+            {
+              key = "level",
+              title = L("Level"),
+              width = 72,
+              sortable = true,
+              tooltip = L("Recommended levels"),
+            },
+            { key = "zone", title = L("Zone"), weight = 2, fit = true, sortable = true },
+            { key = "continent", title = L("Continent"), weight = 1, fit = true, sortable = true },
+          },
+          fit = true,
+          rows = rows,
+          sort = sort,
+          onSort = function(key)
+            sort = { key = key, descending = sort.key == key and not sort.descending }
+            drawResults()
+          end,
+          emptyText = L("No matching dungeons."),
+        })
+        results:Layout(width - 40)
+        results:SetScroll(0)
+      end
+      local fields = Kit.Row(stack, { gap = 12 })
+      local inputs = {
+        { key = "name", label = L("Name"), hint = L("Any name"), layout = { weight = 3 } },
+        { key = "level", label = L("Level"), hint = L("Any level"), layout = { width = 140 } },
+        { key = "zone", label = L("Zone"), hint = L("Any zone"), layout = { weight = 2 } },
+      }
+      for _, input in ipairs(inputs) do
+        local field = Kit.Field(fields, { label = input.label, layout = input.layout })
+        Kit.EditBox(field, {
+          placeholder = input.hint,
+          numeric = input.key == "level",
+          maxLetters = input.key == "level" and 3 or nil,
+          onChange = function(text)
+            filters[input.key] = text
+            drawResults()
+          end,
+        })
+      end
+      Kit.Segmented(stack, {
+        value = "all",
+        items = {
+          { value = "all", text = L("All continents") },
+          { value = "Eastern Kingdoms", text = L("Eastern Kingdoms") },
+          { value = "Kalimdor", text = L("Kalimdor") },
+        },
+        onChange = function(continent)
+          filters.continent = continent ~= "all" and continent or nil
+          drawResults()
+        end,
+      })
+      results = Kit.ScrollArea(stack, { height = 340 })
+      drawResults()
+    end,
+  })
+end
+
+local function drawGroupTitle(card, form, refreshSubmit)
+  local isActivity = form.kind == "dungeon" or form.kind == "raid"
+  if isActivity then
+    local actions = Kit.Row(card, { gap = 8 })
+    Kit.Button(actions, {
+      text = form.kind == "raid" and L("Choose a raid") or L("Choose a dungeon"),
+      icon = "book",
+      variant = "primary",
+      layout = { width = "auto" },
+      onClick = function()
+        openDungeonPicker(form)
+      end,
+    })
+  end
+
+  local results
+  local function refreshResults(suggest)
+    if not results then
+      return
+    end
+    results:Clear()
+    local catalog = form.kind == "raid" and ns.LfgRaids or ns.LfgDungeons
+    local dungeon = isActivity and catalog.ByTitle(form.title)
+    if dungeon then
+      Kit.Label(results, { text = dungeonSummary(dungeon), style = "small", color = "muted" })
+      results:SetShown(true)
+      return
+    end
+    local matches = suggest and #ns.Validate.NameKey(form.title) >= 2 and catalog.Search(form.title, true, form.size)
+      or {}
+    results:SetShown(#matches > 0)
+    for index = 1, math.min(3, #matches) do
+      local choice = matches[index]
+      Kit.ListRow(results, {
+        title = choice.name,
+        subtitle = dungeonSummary(choice),
+        divider = index > 1,
+        tooltipWhenCut = true,
+        onClick = function()
+          form.title = choice.name
+          UI.Redraw()
+        end,
+      })
+    end
+  end
+  local title = Kit.Field(card, { label = L("Title") })
+  Kit.EditBox(title, {
+    text = form.title,
+    placeholder = isActivity and (form.kind == "raid" and L("Search for a raid or type a title") or L(
+      "Search for a dungeon or type a title"
+    )) or nil,
+    maxLetters = ns.Constants.LFG_TITLE_MAX,
+    onChange = function(text, userInput)
+      form.title = text
+      refreshSubmit()
+      if results then
+        refreshResults(userInput)
+        UI.Relayout()
+      end
+    end,
+  })
+  if isActivity then
+    results = Kit.Stack(title, { gap = 0 })
+    refreshResults(false)
+  end
+end
+
 local function drawForm(page, locked)
   local form = state.form
   local view = ViewModel.GroupFormView(form, formOptions(locked))
@@ -165,18 +342,13 @@ local function drawForm(page, locked)
     end
   end
 
-  local members = formOptions(locked).members
   local kind = Kit.Field(card, { label = L("Type") })
   Kit.Segmented(kind, {
     items = view.kinds,
     value = form.kind,
     onChange = function(value)
-      local wasRaid = form.kind == "raid"
-      ViewModel.GroupFormSetKind(form, value, members)
-      -- The size picker and the roles change with a raid; the title and the note are kept in the form.
-      if wasRaid ~= (value == "raid") then
-        UI.Redraw()
-      end
+      ViewModel.GroupFormSetKind(form, value, formOptions(locked).members, declaredRoles()[1])
+      UI.Redraw()
     end,
   })
 
@@ -186,23 +358,37 @@ local function drawForm(page, locked)
       items = view.sizes,
       value = form.size,
       onChange = function(value)
-        ViewModel.GroupFormSetSize(form, value, members)
+        ViewModel.GroupFormSetSize(form, value, formOptions(locked).members)
         UI.Redraw()
       end,
     })
   end
 
-  local title = Kit.Field(card, { label = L("Title") })
-  Kit.EditBox(title, {
-    text = form.title,
-    placeholder = L("Deadmines"),
-    maxLetters = ns.Constants.LFG_TITLE_MAX,
-    onChange = function(text)
-      form.title = text
-      refreshSubmit()
-    end,
-  })
-
+  if view.pvpActivity then
+    local world = view.pvpActivity == "pvp_world"
+    local function choose(activity)
+      ViewModel.GroupFormSetPvP(form, activity, formOptions(locked).members)
+      UI.Redraw()
+    end
+    Kit.Segmented(card, {
+      value = world and "world" or "battlegrounds",
+      items = {
+        { value = "battlegrounds", text = L("Battlegrounds") },
+        { value = "world", text = L("Open world") },
+      },
+      onChange = function(value)
+        choose(value == "world" and "pvp_world" or view.battlegrounds[1].value)
+      end,
+    })
+    if not world then
+      Kit.Segmented(card, { value = view.pvpActivity, items = view.battlegrounds, onChange = choose })
+    end
+  end
+  drawGroupTitle(card, form, refreshSubmit)
+  Kit.Label(card, { text = view.capacity, color = view.overCapacity and "warning" or "muted" })
+  if view.overCapacity and view.room > 0 then
+    Kit.Label(card, { text = L("Reduce the advertised roles to fit the free slots."), color = "warning", wrap = true })
+  end
   local grid = Kit.Grid(card, { columns = 3, gap = 12 })
   for _, step in ipairs(view.steppers) do
     stepper(grid, step, form)
@@ -247,18 +433,6 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- The dialog of an application
 ---------------------------------------------------------------------------------------------------------------------
-
-local function declaredRoles()
-  local fields = ns.character and ns.character.profile and ns.character.profile.fields or {}
-  local roles = {}
-  for _, key in ipairs({ "role", "role2" }) do
-    local wire = fields[key] and ns.LfgModel.WireRole(fields[key].value)
-    if wire then
-      roles[#roles + 1] = wire
-    end
-  end
-  return roles
-end
 
 local function openApply(row)
   local role = ViewModel.GroupDefaultRole(row.needs, declaredRoles())

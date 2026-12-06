@@ -61,7 +61,7 @@ local function new_world()
   return world
 end
 
-local function new_client(world, name)
+local function new_client(world, name, saved)
   local c = {
     name = name,
     locked = false,
@@ -118,6 +118,8 @@ local function new_client(world, name)
   end
   c.service = ns.LfgService.New({
     now = world.now,
+    serverTime = world.now,
+    saved = saved,
     schedule = world.schedule,
     send = { post = channel("post"), apply = channel("apply") },
     isLocked = isLocked,
@@ -217,6 +219,75 @@ local function sentKinds(world)
   end
   return list
 end
+
+describe("LfgService reload recovery", function()
+  local world, leader, applicant, saved
+
+  before_each(function()
+    world = new_world()
+    saved = {}
+    leader = new_client(world, "Lead", saved)
+    applicant = new_client(world, "Ann")
+  end)
+
+  local function restart()
+    local snapshot = copy(saved)
+    leader.service.post = nil
+    table.remove(world.clients, 1)
+    return new_client(world, "Lead", snapshot), snapshot
+  end
+
+  it("resumes the same post and restores valid incoming applications without sending a new alert", function()
+    assert.is_true(leader.service:Post(fields()))
+    assert.is_true(leader.service:Update({ note = "Meet at the entrance" }))
+    local before = leader.service:Status().post
+    assert.is_true(applicant.service:Apply(before.pid, "tank", "Ready"))
+    local resumed = restart()
+    world.advance(30)
+    resumed.service:Restore(true)
+    local post = resumed.service:Status().post
+    assert.are.equal(before.pid, post.pid)
+    assert.are.equal(before.rev, post.rev)
+    assert.are.equal(before.left - 30, post.left)
+    assert.are.equal("Meet at the entrance", post.note)
+    assert.are.equal("Ready", post.applicants[1].note)
+    assert.are.equal("applied", applicant.service:Status().application.state)
+    assert.is_nil(resumed.ownPostNotifications)
+    assert.is_true(resumed.service:Invite("Ann"))
+  end)
+
+  it("discards the saved post on a normal login", function()
+    assert.is_true(leader.service:Post(fields()))
+    local resumed, snapshot = restart()
+    resumed.service:Restore(false)
+    assert.is_nil(resumed.service:Status().post)
+    assert.is_nil(snapshot.post)
+    assert.are.equal(1, #world.sent)
+  end)
+
+  it("drops timed-out applications and closes at the original deadline", function()
+    assert.is_true(leader.service:Post(fields()))
+    local pid = leader.service:Status().post.pid
+    assert.is_true(applicant.service:Apply(pid, "tank"))
+    local resumed = restart()
+    world.advance(Constants.LFG_APPLY_TIMEOUT)
+    resumed.service:Restore(true)
+    assert.are.same({}, resumed.service:Status().post.applicants)
+    world.advance(Constants.LFG_POST_MAX_AGE - Constants.LFG_APPLY_TIMEOUT)
+    assert.is_nil(resumed.service:Status().post)
+    assert.are.equal("expired", resumed.service:Status().closed.outcome)
+  end)
+
+  it("closes instead of republishing when the player is no longer the group leader", function()
+    leader.size = 2
+    assert.is_true(leader.service:Post(fields({ needs = { tank = 1, heal = 1, dps = 1 } })))
+    local resumed = restart()
+    resumed.size, resumed.leader = 2, false
+    resumed.service:Restore(true)
+    assert.is_nil(resumed.service:Status().post)
+    assert.are.same({ "Lead:open", "Lead:closed=cancelled" }, sentKinds(world))
+  end)
+end)
 
 describe("LfgService posting", function()
   local world, lead, ann

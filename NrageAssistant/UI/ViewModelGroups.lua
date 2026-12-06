@@ -8,15 +8,30 @@ local ViewModel = ns.ViewModel
 local L = ns.L
 local Escape = ViewModel.Escape
 
-local KIND_ORDER = { "dungeon", "quest", "other", "raid" }
+local KIND_ORDER = { "dungeon", "raid", "pvp", "quest", "other" }
+local PVP_LABELS = {
+  pvp_world = "Open world",
+  pvp_wsg = "Warsong Gulch",
+  pvp_ab = "Arathi Basin",
+  pvp_av = "Alterac Valley",
+  pvp_di = "Darkspear Islands",
+}
+local BATTLEGROUNDS = { "pvp_wsg", "pvp_ab", "pvp_di", "pvp_av" }
 local ROLE_ORDER = { "tank", "heal", "dps" }
 
 ViewModel.GROUP_KINDS = ns.Locale.Table(function()
-  return { dungeon = L("Dungeon"), quest = L("Quest"), other = L("Other"), raid = L("Raid") }
+  return { dungeon = L("Dungeon"), quest = L("Quest"), other = L("Other"), raid = L("Raid"), pvp = L("PvP") }
 end)
 
 local KIND_FILTER_TEXT = ns.Locale.Table(function()
-  return { all = L("All"), dungeon = L("Dungeons"), quest = L("Quests"), other = L("Others"), raid = L("Raids") }
+  return {
+    all = L("All"),
+    dungeon = L("Dungeons"),
+    quest = L("Quests"),
+    other = L("Others"),
+    raid = L("Raids"),
+    pvp = L("PvP"),
+  }
 end)
 
 ViewModel.GROUP_ROLES = ns.Locale.Table(function()
@@ -31,6 +46,9 @@ end)
 -- The kind of a post as shown: "Dungeon", or "Raid 25" for a raid with its size. `fallback` is shown for a kind this
 -- client does not know (nil: its escaped name).
 function ViewModel.GroupKindText(post, fallback)
+  if PVP_LABELS[post.kind] then
+    return L("PvP · %s"):format(L(PVP_LABELS[post.kind]))
+  end
   if post.kind == "raid" and type(post.size) == "number" then
     return L("Raid %d"):format(post.size)
   end
@@ -283,7 +301,7 @@ end
 function ViewModel.GroupsView(state)
   local view = { available = state.available ~= false, locked = state.locked == true, rows = {} }
   local filter = state.filter or {}
-  view.kindFilters = filterItems({ "all", "dungeon", "quest", "other", "raid" }, KIND_FILTER_TEXT, filter.kind)
+  view.kindFilters = filterItems({ "all", "dungeon", "raid", "pvp", "quest", "other" }, KIND_FILTER_TEXT, filter.kind)
   view.roleFilters = filterItems({ "all", "tank", "heal", "dps" }, ROLE_FILTER_TEXT, filter.role)
   if not view.available then
     view.empty = L("Groups are not available yet.")
@@ -397,21 +415,57 @@ local function raidSizeFor(members)
 end
 
 local function formSize(form)
+  if form.kind == "pvp" then
+    return ns.Constants.LFG_PVP_SIZES[form.pvpActivity or "pvp_wsg"]
+  end
   return form.kind == "raid" and form.size or ns.Constants.LFG_PARTY_SIZE
 end
 
--- Changes the kind of the form `form` for a group of `members`. Moving between a party and a raid starts the roles
--- again, fitted to the new size; a raid starts at the smallest size with room.
-function ViewModel.GroupFormSetKind(form, kind, members)
+local function suggestedNeeds(form, members, ownRole)
+  local size = formSize(form)
+  if form.kind == "pvp" then
+    return { tank = 0, heal = 0, dps = math.max(0, size - members) }
+  end
+  if form.kind == "quest" or form.kind == "other" then
+    return ns.LfgModel.FitNeeds({ tank = 1, heal = 1, dps = 1 }, size - members)
+  end
+  return ns.LfgModel.DefaultNeeds(size, members, form.kind == "dungeon" and ownRole or nil)
+end
+
+-- A raid starts at the smallest size with room. Keep manually chosen roles when switching between party types.
+function ViewModel.GroupFormSetKind(form, kind, members, ownRole)
   members = math.max(1, members or 1)
-  local wasRaid = form.kind == "raid"
+  local previousKind = form.kind
+  local wasRaid = previousKind == "raid"
+  local previousNeeds = suggestedNeeds(form, members, ownRole)
   form.kind = kind
+  if kind == "pvp" and previousKind ~= kind then
+    ViewModel.GroupFormSetPvP(form, form.pvpActivity or "pvp_wsg", members)
+    return
+  end
   if kind == "raid" then
     form.size = form.size or raidSizeFor(members)
   end
-  if wasRaid ~= (kind == "raid") then
-    form.needs = ns.LfgModel.DefaultNeeds(formSize(form), members)
+  if
+    wasRaid ~= (kind == "raid")
+    or (previousKind == "pvp") ~= (kind == "pvp")
+    or (
+      previousNeeds.tank == form.needs.tank
+      and previousNeeds.heal == form.needs.heal
+      and previousNeeds.dps == form.needs.dps
+    )
+  then
+    form.needs = suggestedNeeds(form, members, ownRole)
   end
+end
+
+function ViewModel.GroupFormSetPvP(form, activity, members)
+  local previousLabel = L(PVP_LABELS[form.pvpActivity or "pvp_wsg"])
+  form.pvpActivity = activity
+  if form.title == "" or form.title == previousLabel then
+    form.title = L(PVP_LABELS[activity])
+  end
+  form.needs = suggestedNeeds(form, math.max(1, members or 1))
 end
 
 -- Changes the size of a raid form; the roles start again for that size.
@@ -422,24 +476,23 @@ end
 
 -- The form of a new group for a leader who already has `members` in the group (at least 1): the roles that fit. A
 -- leader of a raid (`inRaid`) or of a full party starts with a raid.
-function ViewModel.GroupFormNew(members, inRaid)
+function ViewModel.GroupFormNew(members, inRaid, ownRole)
   members = math.max(1, members or 1)
   local form = { kind = "dungeon", title = "", min = "", note = "" }
   if inRaid or members >= ns.Constants.LFG_PARTY_SIZE then
     form.kind, form.size = "raid", raidSizeFor(members)
   end
-  form.needs = ns.LfgModel.DefaultNeeds(formSize(form), members)
-  if form.kind ~= "raid" then
-    form.needs = ns.LfgModel.FitNeeds({ tank = 1, heal = 1, dps = 1 }, formSize(form) - members)
-  end
+  form.needs = suggestedNeeds(form, members, ownRole)
   return form
 end
 
 -- The form of the own post `post` (LfgService:Status().post), to edit it.
 function ViewModel.GroupFormFrom(post)
+  local isPvP = PVP_LABELS[post.kind] ~= nil
   return {
-    kind = post.kind,
-    size = post.size,
+    kind = isPvP and "pvp" or post.kind,
+    size = not isPvP and post.size or nil,
+    pvpActivity = isPvP and post.kind or nil,
     title = post.title,
     needs = { tank = post.needs.tank, heal = post.needs.heal, dps = post.needs.dps },
     min = post.minLevel and tostring(post.minLevel) or "",
@@ -476,8 +529,10 @@ function ViewModel.GroupFormView(form, options)
   options = options or {}
   local constants = ns.Constants
   local isRaid = form.kind == "raid"
+  local pvpActivity = form.kind == "pvp" and (form.pvpActivity or "pvp_wsg") or nil
   local size = formSize(form) or constants.LFG_PARTY_SIZE
-  local room = size - math.max(1, options.members or 1)
+  local members = math.max(1, options.members or 1)
+  local room = size - members
   local total = form.needs.tank + form.needs.heal + form.needs.dps
   local view = {
     heading = options.edit and L("Edit group") or L("New group"),
@@ -487,6 +542,8 @@ function ViewModel.GroupFormView(form, options)
     kinds = {},
     steppers = {},
     room = room,
+    capacity = L("%d/%d in group · %d slots advertised"):format(members, size, total),
+    overCapacity = total > room,
     isRaid = isRaid,
   }
   if isRaid then
@@ -495,17 +552,29 @@ function ViewModel.GroupFormView(form, options)
       view.sizes[#view.sizes + 1] = { value = value, text = tostring(value), active = value == size }
     end
   end
+  if pvpActivity then
+    view.pvpActivity = pvpActivity
+    view.battlegrounds = {}
+    for _, activity in ipairs(BATTLEGROUNDS) do
+      view.battlegrounds[#view.battlegrounds + 1] = {
+        value = activity,
+        text = activity == "pvp_di" and L("Darkspear Islands") or L(PVP_LABELS[activity]),
+      }
+    end
+  end
   for _, kind in ipairs(KIND_ORDER) do
     view.kinds[#view.kinds + 1] = { value = kind, text = ViewModel.GROUP_KINDS[kind], active = form.kind == kind }
   end
-  for _, role in ipairs(ROLE_ORDER) do
-    view.steppers[#view.steppers + 1] = {
-      role = role,
-      label = ViewModel.GROUP_ROLES[role],
-      value = form.needs[role],
-      canDec = form.needs[role] > 0,
-      canInc = total < room and form.needs[role] < size - 1,
-    }
+  if not pvpActivity then
+    for _, role in ipairs(ROLE_ORDER) do
+      view.steppers[#view.steppers + 1] = {
+        role = role,
+        label = ViewModel.GROUP_ROLES[role],
+        value = form.needs[role],
+        canDec = form.needs[role] > 0,
+        canInc = total < room and form.needs[role] < size - 1,
+      }
+    end
   end
   local level = parseLevel(form.min)
   if level == false then
@@ -514,6 +583,8 @@ function ViewModel.GroupFormView(form, options)
   local title = trimmed(form.title)
   if room <= 0 then
     view.reason = ViewModel.GROUP_REASONS.full
+  elseif view.overCapacity then
+    view.reason = ViewModel.GROUP_REASONS.bad_needs
   elseif title == "" then
     view.reason = ViewModel.GROUP_REASONS.bad_title
   elseif total == 0 then
@@ -525,8 +596,8 @@ function ViewModel.GroupFormView(form, options)
   end
   view.canSubmit = view.reason == nil
   view.fields = {
-    kind = form.kind,
-    size = isRaid and size or nil,
+    kind = pvpActivity or form.kind,
+    size = (isRaid or pvpActivity) and size or nil,
     title = title,
     needs = { tank = form.needs.tank, heal = form.needs.heal, dps = form.needs.dps },
     -- `false` clears the level of a post that is being edited.

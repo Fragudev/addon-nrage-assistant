@@ -10,6 +10,8 @@ local function load_view_model(locale)
     "Domain/PermissionService",
     "Domain/ProfileService",
     "Domain/LfgModel",
+    "Domain/LfgDungeons",
+    "Domain/LfgRaids",
     "Domain/IntelModel",
     "UI/Kit/Theme",
     "UI/Kit/Util",
@@ -26,7 +28,58 @@ local function load_view_model(locale)
   return ns.ViewModel, ns.Constants, ns
 end
 
-local ViewModel, Constants = load_view_model()
+local ViewModel, Constants, ns = load_view_model()
+
+describe("Forever five-player dungeon catalog", function()
+  it("finds English and Spanish names and zones while displaying the selected locale", function()
+    local _, _, spanish = load_view_model("esES")
+    local catalog = spanish.LfgDungeons
+    assert.are.equal(37, #catalog.Search(""))
+    assert.are.same({}, catalog.Search("Demon Fall Canyon"))
+    assert.are.same({}, catalog.Search("Karazhan Crypts"))
+    assert.are.same(
+      { name = "Minas de la Muerte", levels = "17–26", zone = "Páramos de Poniente" },
+      catalog.ByTitle("Deadmines")
+    )
+    assert.are.equal("Minas de la Muerte", catalog.Search("paramos de poniente")[1].name)
+    assert.are.equal("Bastión Krol'dok", catalog.Search("Clarofluvial")[1].name)
+    assert.are.same(
+      { name = "Salón de los Feudales", levels = "13–20", zone = "Forjaz" },
+      catalog.Search("Forjaz")[1]
+    )
+    assert.are.equal("Salón de los Feudales", catalog.Search("Ironforge")[1].name)
+  end)
+
+  it("offers general entries and the named Stratholme routes", function()
+    local _, _, spanish = load_view_model("esES")
+    local catalog = spanish.LfgDungeons
+    assert.are.equal("30–46", catalog.ByTitle("Monasterio Escarlata").levels)
+    assert.are.equal("54–60", catalog.ByTitle("La Masacre").levels)
+    local routes = catalog.Browse(
+      { name = "Stratholme", zone = "Tierras de la Peste del Este", level = "60", continent = "Eastern Kingdoms" },
+      { key = "name" }
+    )
+    assert.are.equal(3, #routes)
+    assert.are.same(
+      { "Stratholme", "Stratholme (no-muerto)", "Stratholme (vivo)" },
+      { routes[1].name, routes[2].name, routes[3].name }
+    )
+    assert.are.equal("Reinos del Este", routes[1].continent)
+  end)
+
+  it("filters by inclusive level and continent, and sorts numerically by level", function()
+    local _, _, english = load_view_model()
+    local catalog = english.LfgDungeons
+    local rows = catalog.Browse({ level = "30", continent = "Eastern Kingdoms" }, { key = "level", descending = true })
+    assert.are.equal("Scarlet Monastery", rows[1].name)
+    assert.are.equal("Scarlet Monastery - Graveyard", rows[2].name)
+    assert.are.same({}, catalog.Browse({ zone = "Tirisfal", continent = "Kalimdor" }, { key = "zone" }))
+    assert.are.equal(
+      "Ragefire Chasm",
+      catalog.Browse({ continent = "Kalimdor", level = "13" }, { key = "level" })[1].name
+    )
+  end)
+end)
 
 local function entry(overrides)
   local e = {
@@ -186,7 +239,7 @@ describe("ViewModel groups board", function()
       end
     end
     assert.are.same({ "quest", "heal" }, active)
-    assert.are.equal(5, #v.kindFilters)
+    assert.are.equal(6, #v.kindFilters)
     assert.are.equal("Any role", v.roleFilters[1].text)
     assert.is_true(view().kindFilters[1].active)
   end)
@@ -374,7 +427,9 @@ end)
 
 describe("ViewModel groups form", function()
   it("starts with the roles that fit the party", function()
-    assert.are.same({ tank = 1, heal = 1, dps = 1 }, ViewModel.GroupFormNew(1).needs)
+    assert.are.same({ tank = 1, heal = 1, dps = 2 }, ViewModel.GroupFormNew(1).needs)
+    assert.are.same({ tank = 0, heal = 1, dps = 3 }, ViewModel.GroupFormNew(1, false, "tank").needs)
+    assert.are.same({ tank = 1, heal = 0, dps = 3 }, ViewModel.GroupFormNew(1, false, "heal").needs)
     assert.are.same({ tank = 1, heal = 1, dps = 0 }, ViewModel.GroupFormNew(3).needs)
     assert.are.equal("raid", ViewModel.GroupFormNew(5).kind)
     assert.are.equal("dungeon", ViewModel.GroupFormNew().kind)
@@ -436,6 +491,14 @@ describe("ViewModel groups form", function()
     assert.are.same({ "Tank", "Heal", "DPS" }, { v.steppers[1].label, v.steppers[2].label, v.steppers[3].label })
   end)
 
+  it("blocks publishing when the party grows past the draft's advertised slots", function()
+    local v = ViewModel.GroupFormView(form(), { members = 3 })
+    assert.are.equal("3/5 in group · 3 slots advertised", v.capacity)
+    assert.is_true(v.overCapacity)
+    assert.is_false(v.canSubmit)
+    assert.are.equal("The roles do not fit in the group", v.reason)
+  end)
+
   it("never lets one role go above the cap of the protocol", function()
     local v =
       ViewModel.GroupFormView(form({ needs = { tank = Constants.LFG_NEED_MAX, heal = 0, dps = 0 } }), { members = 1 })
@@ -466,7 +529,7 @@ describe("ViewModel groups form", function()
       end
     end
     assert.are.equal("quest", active)
-    assert.are.equal(4, #v.kinds)
+    assert.are.equal(5, #v.kinds)
   end)
 end)
 
@@ -488,9 +551,9 @@ describe("ViewModel groups raids", function()
 
   it("offers the raid type and the four raid sizes", function()
     local v = ViewModel.GroupFormView(raid_form(), { members = 1 })
-    assert.are.equal(4, #v.kinds)
-    assert.are.equal("raid", v.kinds[4].value)
-    assert.are.equal("Raid", v.kinds[4].text)
+    assert.are.equal(5, #v.kinds)
+    assert.are.equal("raid", v.kinds[2].value)
+    assert.are.equal("Raid", v.kinds[2].text)
     assert.is_true(v.isRaid)
     local sizes, active = {}, nil
     for _, item in ipairs(v.sizes) do
@@ -544,7 +607,7 @@ describe("ViewModel groups raids", function()
     assert.are.equal("quest", f.kind)
     assert.are.same({ tank = 1, heal = 1, dps = 1 }, f.needs)
     ViewModel.GroupFormSetKind(f, "dungeon", 1)
-    assert.are.same({ tank = 1, heal = 1, dps = 1 }, f.needs)
+    assert.are.same({ tank = 1, heal = 1, dps = 2 }, f.needs)
   end)
 
   it("starts a raid form for a leader of a raid or a full party", function()
@@ -583,12 +646,37 @@ describe("ViewModel groups raids", function()
 
   it("filters raids and names them in the alert", function()
     local filters = view().kindFilters
-    assert.are.equal("raid", filters[#filters].value)
-    assert.are.equal("Raids", filters[#filters].text)
+    assert.are.equal("raid", filters[3].value)
+    assert.are.equal("Raids", filters[3].text)
     assert.are.equal(
       "New group (Raid 25): Molten Core - Lead",
       ViewModel.GroupAlertText("Lead", { kind = "raid", size = 25, title = "Molten Core" })
     )
+  end)
+
+  it("uses the fixed PvP capacity and restores the selected activity when editing", function()
+    local form = ViewModel.GroupFormNew(1)
+    ViewModel.GroupFormSetKind(form, "pvp", 1)
+    local battlegrounds = ViewModel.GroupFormView(form, { members = 1 })
+    assert.are.equal("pvp_wsg", battlegrounds.fields.kind)
+    assert.are.equal(10, battlegrounds.fields.size)
+    assert.are.equal(4, #battlegrounds.battlegrounds)
+    assert.are.same({ "pvp_wsg", "pvp_ab", "pvp_di", "pvp_av" }, {
+      battlegrounds.battlegrounds[1].value,
+      battlegrounds.battlegrounds[2].value,
+      battlegrounds.battlegrounds[3].value,
+      battlegrounds.battlegrounds[4].value,
+    })
+    assert.are.equal(0, #battlegrounds.steppers)
+    assert.are.equal(9, battlegrounds.fields.needs.dps)
+
+    ViewModel.GroupFormSetPvP(form, "pvp_di", 1)
+    local islands = ViewModel.GroupFormView(form, { members = 1 })
+    assert.are.equal("Darkspear Islands", islands.fields.title)
+    assert.are.equal(15, islands.fields.size)
+    assert.are.equal("pvp_di", ViewModel.GroupFormFrom(islands.fields).pvpActivity)
+    assert.is_nil(ns.LfgModel.SizeFor("pvp_di", 40))
+    assert.are.equal(5, ns.Constants.LFG_PVP_SIZES.pvp_av)
   end)
 
   it("explains the new refusals", function()

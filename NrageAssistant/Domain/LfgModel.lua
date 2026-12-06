@@ -99,20 +99,20 @@ end
 local DEFAULT_SHARES = {
   [5] = { tank = 1, heal = 1, dps = 3 },
   [10] = { tank = 2, heal = 3, dps = 5 },
+  [15] = { tank = 2, heal = 4, dps = 9 },
   [20] = { tank = 3, heal = 5, dps = 12 },
   [25] = { tank = 3, heal = 6, dps = 16 },
   [40] = { tank = 4, heal = 10, dps = 26 },
 }
 
--- The needs a new post of `size` seats starts with when the leader's group has `members`: a usual composition minus
--- the leader, fitted to the free seats. A party asks for one of each role, as it always did.
-function LfgModel.DefaultNeeds(size, members)
+-- The usual composition minus the leader, fitted to the free seats. A leader without a declared role counts as DPS.
+function LfgModel.DefaultNeeds(size, members, ownRole)
   local room = size - math.max(1, members or 1)
-  if size == ns.Constants.LFG_PARTY_SIZE or not DEFAULT_SHARES[size] then
-    return LfgModel.FitNeeds({ tank = 1, heal = 1, dps = 1 }, room)
-  end
-  local shares = DEFAULT_SHARES[size]
-  return LfgModel.FitNeeds({ tank = shares.tank, heal = shares.heal, dps = shares.dps - 1 }, room)
+  local shares = DEFAULT_SHARES[size] or DEFAULT_SHARES[ns.Constants.LFG_PARTY_SIZE]
+  local needs = { tank = shares.tank, heal = shares.heal, dps = shares.dps }
+  local role = LfgModel.WireRole(ownRole) or "dps"
+  needs[role] = needs[role] - 1
+  return LfgModel.FitNeeds(needs, room)
 end
 
 local function cleanNeeds(needs, size)
@@ -158,10 +158,13 @@ function LfgModel.FitNeeds(needs, room)
   return fitted
 end
 
--- The size of a post of `kind` that says `size`, or nil when they do not go together: a raid needs one of
--- Constants.LFG_RAID_SIZES, any other kind is a party and carries no size.
+-- Raids select a supported size, PvP activities have a fixed size, and parties omit size.
 local function sizeFor(kind, size)
   local constants = ns.Constants
+  local pvpSize = constants.LFG_PVP_SIZES[kind]
+  if pvpSize then
+    return size == pvpSize and size or nil
+  end
   if kind == "raid" then
     return (type(size) == "number" and constants.LFG_RAID_SIZE_SET[size]) and size or nil
   end
@@ -176,7 +179,9 @@ function LfgModel.NewPost(fields)
   if type(fields) ~= "table" then
     return nil, "bad_kind"
   end
-  if not (type(fields.kind) == "string" and constants.LFG_KINDS[fields.kind]) then
+  if
+    not (type(fields.kind) == "string" and (constants.LFG_KINDS[fields.kind] or constants.LFG_PVP_SIZES[fields.kind]))
+  then
     return nil, "bad_kind"
   end
   local size = sizeFor(fields.kind, fields.size)
@@ -205,7 +210,7 @@ function LfgModel.NewPost(fields)
     return nil, "bad_needs"
   end
   local post = { kind = fields.kind, title = title, needs = needs, members = fields.members }
-  if fields.kind == "raid" then
+  if fields.size then
     post.size = size
   end
   if fields.minLevel ~= nil then

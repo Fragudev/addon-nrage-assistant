@@ -171,8 +171,9 @@ inbox. The kill is validated and then ignored: the Recent kills list only holds 
 ## Groups
 
 Protocol minor version 11. Older clients drop both types with `unknown_type`, so a member without this version does not
-see the board. Both are **guild channel only**, live only: nothing is saved, and during an encounter lockdown the send
-is refused with `locked` instead of queued. A sender must be a known guild member (`lfg_use`, every role). The sender is
+see the board. Both are **guild channel only**, live only. During an encounter lockdown the send is refused with
+`locked` instead of queued. The leader can resume a local post after a UI reload with the same `pid`. The catalog
+fills the existing `title` field. A sender must be a known guild member (`lfg_use`, every role). The sender is
 always the owner or the actor; a name in a payload is only data.
 
 `LFG_POST` is the post of its sender. The receiver keeps one post per sender on a board of at most 50: a higher `rev`

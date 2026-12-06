@@ -169,8 +169,10 @@ Only a post you make and an application you send are shared, and only when you c
 Anything you write in a title or a note is readable by every addon user in the guild, so write only what you would
 say in guild chat. Like every addon message, these are **not encrypted**.
 
-Nothing is saved. Posts and applications are kept in memory only. When the leader closes a post, the others drop it at
-once. When the leader logs out or reloads, the others forget the post six minutes after its last message.
+The leader's active post and incoming applications are saved locally for that character so the leader can resume them
+after a UI reload. Closing the post or logging in normally clears that local copy. The received board and your own
+outgoing application are kept in memory. When the leader closes a post, the others drop it at once. If a post stops
+being republished, the other clients forget it six minutes after the last message.
 
 ## Taking data back
 

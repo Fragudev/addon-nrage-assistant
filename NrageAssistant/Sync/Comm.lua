@@ -1104,7 +1104,7 @@ function Comm:HandleRankMap(sender, message)
   return ok, reason
 end
 
--- LFG_POST and LFG_APPLY: live only, nothing is saved. The role comes from the local
+-- LFG_POST and LFG_APPLY: live only. The role comes from the local
 -- roster and the actor is always the sender.
 function Comm:HandleLfg(sender, message)
   local ok, reason = ns.LfgSync.Apply({ service = self.lfgService }, message, sender, self.roleOf(sender))

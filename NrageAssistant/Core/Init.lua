@@ -501,6 +501,7 @@ local function StartBlacklist()
 end
 
 local lfgStarted = false
+local lfgReload
 
 -- The own level when the client gives a plain whole number; a secret value (which raises when compared) or anything
 -- else is unknown.
@@ -515,14 +516,16 @@ local function OwnLevel()
   return readable and valid and level or nil
 end
 
--- Groups (docs/LFG_PLAN.md). Own frame. Runs once: access can be lost and regained. The board and the service live in
--- memory; the timers and the events do nothing while the addon is inactive.
+-- Groups (docs/LFG_PLAN.md). Runs once: access can be lost and regained. Only the leader's own post is saved.
 local function StartLfg()
   if lfgStarted then
     return
   end
   lfgStarted = true
   local platform = ns.Platform
+  if type(ns.character.lfg) ~= "table" then
+    ns.character.lfg = {}
+  end
   local function isLocked()
     return not ns.lockdown:CanSend()
   end
@@ -536,6 +539,8 @@ local function StartLfg()
   })
   local service = ns.LfgService.New({
     now = platform.Now,
+    serverTime = platform.ServerTime,
+    saved = ns.character.lfg,
     schedule = C_Timer.After,
     send = {
       post = function(payload)
@@ -556,7 +561,12 @@ local function StartLfg()
       return platform.InviteByName(name)
     end,
     isGroupMember = platform.IsGroupMember,
-    groupSize = platform.GetGroupSize,
+    groupSize = function()
+      local size = platform.GetGroupSize()
+      if size ~= 0 or not platform.IsInGroup() then
+        return size
+      end
+    end,
     isLeader = platform.IsGroupLeader,
     isRaid = platform.IsInRaid,
     convertToRaid = function()
@@ -625,11 +635,23 @@ local function StartLfg()
   local lfgFrame = CreateFrame("Frame")
   platform.TryRegisterEvent(lfgFrame, "GROUP_ROSTER_UPDATE")
   platform.TryRegisterEvent(lfgFrame, "PLAYER_ENTERING_WORLD")
-  lfgFrame:SetScript("OnEvent", function()
+  lfgFrame:SetScript("OnEvent", function(_, event, _, isReload)
+    if event == "PLAYER_ENTERING_WORLD" and lfgReload == nil then
+      lfgReload = isReload == true
+    end
     if ns.active then
+      if lfgReload ~= nil then
+        service:Restore(lfgReload)
+      end
       service:OnGroupChanged()
+      if ns.UI.IsOpen() and ns.UI.CurrentTab() == "groups" then
+        ns.UI.LfgChanged()
+      end
     end
   end)
+  if lfgReload ~= nil then
+    service:Restore(lfgReload)
+  end
 
   -- An open post is sent again now and then, so a member who logs in later sees it.
   C_Timer.NewTicker(Constants.LFG_REPUBLISH_SECONDS, function()
@@ -1643,11 +1665,16 @@ frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("PLAYER_GUILD_UPDATE")
 frame:RegisterEvent("GUILD_ROSTER_UPDATE")
-frame:SetScript("OnEvent", function(_, event, arg1)
+ns.Platform.TryRegisterEvent(frame, "PLAYER_ENTERING_WORLD")
+frame:SetScript("OnEvent", function(_, event, arg1, arg2)
   if event == "ADDON_LOADED" then
     if arg1 == addonName then
       InitDatabase()
       frame:UnregisterEvent("ADDON_LOADED")
+    end
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    if lfgReload == nil then
+      lfgReload = arg2 == true
     end
   elseif event == "GUILD_ROSTER_UPDATE" then
     if ns.active and ns.guildRoster then

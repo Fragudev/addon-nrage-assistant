@@ -119,6 +119,18 @@ describe("The Spanish catalog", function()
 
   it("has no entry that nothing asks for", function()
     local asked, stale = asked_for(), {}
+    -- Picker entries use data keys at runtime, which the literal scan cannot see.
+    local probe = {
+      L = function(key)
+        asked[key] = true
+        return key
+      end,
+    }
+    assert(loadfile("NrageAssistant/Core/Validate.lua"))("NrageAssistant", probe)
+    for _, name in ipairs({ "LfgDungeons", "LfgRaids" }) do
+      assert(loadfile("NrageAssistant/Domain/" .. name .. ".lua"))("NrageAssistant", probe)
+      probe[name].Browse({}, { key = "name" })
+    end
     for key in pairs(catalog) do
       if not asked[key] then
         stale[#stale + 1] = key
