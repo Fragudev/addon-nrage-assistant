@@ -195,6 +195,11 @@ ICONS = {
     # Bold role marks, legible at badge size (about 10 pixels) on top of a class icon.
     "role-tank": [Polygon(5, 4, 27, 4, 27, 15, 16, 29, 5, 15)],
     "role-heal": [Line(16, 4, 16, 28, width=8), Line(4, 16, 28, 16, width=8)],
+    "sword": [
+        Polygon(22, 4, 29, 3, 28, 10, 15, 23, 9, 17),
+        Line(7, 17, 15, 25, width=4),
+        Line(4, 28, 11, 21, width=4),
+    ],
     "role-dps": [
         Line(7, 7, 25, 25, width=4.5),
         Line(25, 7, 7, 25, width=4.5),

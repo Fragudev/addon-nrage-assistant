@@ -39,6 +39,7 @@ Icons.NAMES = {
   "role-tank",
   "search",
   "send",
+  "sword",
   "swords",
   "trash",
   "user",
