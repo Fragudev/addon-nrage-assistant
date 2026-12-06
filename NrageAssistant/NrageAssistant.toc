@@ -72,6 +72,8 @@ Domain\IntelImport.lua
 Domain\IntelPins.lua
 Domain\IntelMinimapTooltip.lua
 Domain\LfgModel.lua
+Domain\LfgDungeons.lua
+Domain\LfgRaids.lua
 Domain\LfgBoard.lua
 Domain\LfgService.lua
 Domain\InstallDirectory.lua

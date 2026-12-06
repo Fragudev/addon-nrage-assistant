@@ -173,7 +173,12 @@ function LfgBoard:Query(filter)
   local list = {}
   for _, entry in pairs(self.entries) do
     local match = entry.state == "open" and fresh(self, entry)
-    if match and filter.kind and entry.kind ~= filter.kind then
+    if
+      match
+      and filter.kind
+      and entry.kind ~= filter.kind
+      and not (filter.kind == "pvp" and ns.Constants.LFG_PVP_SIZES[entry.kind])
+    then
       match = false
     end
     if match and filter.role and (entry.needs[filter.role] or 0) <= 0 then

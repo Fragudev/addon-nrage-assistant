@@ -425,7 +425,7 @@ end
 -- Groups (docs/LFG_PLAN.md). LFG_POST is the post of its sender (the owner is always the sender); LFG_APPLY is one step
 -- of an application, and the actor is always the sender. Only `to` of an accept or a decline names someone, as plain
 -- text like any character name. The needs plus the members of an open post never exceed its size: a party, or for the
--- kind `raid` (protocol 1.18) the `size` it carries, one of Constants.LFG_RAID_SIZES. Only a raid carries a size.
+-- kind `raid` (protocol 1.18) or a PvP activity, the validated `size` it carries.
 local LFG_APPLY_STEPS = { apply = true, withdraw = true, accept = true, decline = true }
 
 local function validateLfgNeeds(needs, size)
@@ -458,7 +458,11 @@ local function validateLfgPost(payload)
   if payload.s ~= "open" then
     return nil
   end
-  if not (type(payload.kind) == "string" and constants.LFG_KINDS[payload.kind]) then
+  if
+    not (
+      type(payload.kind) == "string" and (constants.LFG_KINDS[payload.kind] or constants.LFG_PVP_SIZES[payload.kind])
+    )
+  then
     return nil
   end
   local size = ns.LfgModel.SizeFor(payload.kind, payload.size)
@@ -481,7 +485,7 @@ local function validateLfgPost(payload)
     needs = needs,
     members = payload.members,
   }
-  if payload.kind == "raid" then
+  if payload.size then
     clean.size = size
   end
   if payload.minLevel ~= nil then

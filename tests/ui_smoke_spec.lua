@@ -60,6 +60,8 @@ local function load_window(locale)
     "Domain/PublishService",
     "Domain/BlacklistService",
     "Domain/LfgModel",
+    "Domain/LfgDungeons",
+    "Domain/LfgRaids",
     "Domain/LfgBoard",
     "Domain/LfgService",
     "Domain/PositionModel",
@@ -444,7 +446,7 @@ local function build(rank, locale)
   function env.page()
     local found
     for _, node in ipairs(ns.Kit.fake.nodes) do
-      if node.kind == "ScrollArea" then
+      if node.kind == "ScrollArea" and node.opts.pad then
         found = node
       end
     end
@@ -3960,10 +3962,16 @@ describe("Window smoke test: Groups", function()
   end)
 
   describe("as a leader", function()
+    local function groupTitle()
+      return FakeKit.find_all(env.page(), "EditBox", function(node)
+        return node.opts.maxLetters == env.ns.Constants.LFG_TITLE_MAX
+      end)[1]
+    end
+
     local function post()
       env.open("groups")
       env.press("New group")
-      local title = env.box("Deadmines")
+      local title = groupTitle()
       title.opts.onChange("Deadmines run")
       env.press("Post")
     end
@@ -3973,7 +3981,7 @@ describe("Window smoke test: Groups", function()
       env.press("New group")
       assert.is_truthy(env.text():find("Say what you are going to do", 1, true))
       assert.is_true(env.find(env.page(), "Button", "Post").opts.disabled)
-      env.box("Deadmines").opts.onChange("Deadmines run")
+      groupTitle().opts.onChange("Deadmines run")
       assert.is_false(env.find(env.page(), "Button", "Post").opts.disabled)
       FakeKit.find(env.page(), "Segmented").opts.onChange("quest")
       env.press("Post")
@@ -3991,7 +3999,7 @@ describe("Window smoke test: Groups", function()
     it("posts a raid of the chosen size and shows its member count", function()
       env.open("groups")
       env.press("New group")
-      env.box("Deadmines").opts.onChange("Molten Core")
+      groupTitle().opts.onChange("Molten Core")
       assert.are.equal(1, #FakeKit.find_all(env.page(), "Segmented"))
       FakeKit.find(env.page(), "Segmented").opts.onChange("raid")
       local pickers = FakeKit.find_all(env.page(), "Segmented")
@@ -4016,10 +4024,15 @@ describe("Window smoke test: Groups", function()
       end
       env.open("groups")
       env.press("New group")
-      -- The leader alone has four seats: one of each role is three of them.
+      assert.is_truthy(FakeKit.find_all(env.page(), "Icon", function(node)
+        return node.opts.icon == "sword"
+      end)[1])
+      -- The default composition advertises all four free slots.
       for _, node in ipairs(steps("+")) do
-        assert.is_false(node.opts.disabled)
+        assert.is_true(node.opts.disabled)
       end
+      steps("-")[3].opts.onClick()
+      assert.is_false(steps("+")[3].opts.disabled)
       steps("+")[3].opts.onClick()
       for _, node in ipairs(steps("+")) do
         assert.is_true(node.opts.disabled)
@@ -4034,10 +4047,77 @@ describe("Window smoke test: Groups", function()
       assert.is_true(env.find(env.page(), "Button", "Post").opts.disabled)
     end)
 
+    it("posts the dungeon name with the original note and leaves the minimum level optional", function()
+      env.open("groups")
+      env.press("New group")
+      local note = FakeKit.find_all(env.page(), "EditBox", function(node)
+        return node.opts.maxLetters == env.ns.Constants.LFG_NOTE_MAX
+      end)[1]
+      note.opts.onChange("Quests only")
+      env.press("Choose a dungeon")
+      local stack = env.ns.Kit.fake.modal.stack
+      FakeKit.find_all(FakeKit.find(stack, "Field", "Zone"), "EditBox")[1].opts.onChange("Westfall")
+      local rows = FakeKit.find(stack, "Table").opts.rows
+      assert.are.equal(1, #rows)
+      assert.are.same(
+        { name = "Deadmines", level = "17–26", zone = "Westfall", continent = "Eastern Kingdoms" },
+        rows[1].cells
+      )
+      rows[1].onClick()
+      assert.is_truthy(env.text():find("Recommended levels 17–26 · Westfall", 1, true))
+      env.press("Post")
+      local posted = env.ns.lfgService:Status().post
+      assert.are.equal("Deadmines", posted.title)
+      assert.are.equal("Quests only", posted.note)
+      assert.is_nil(posted.minLevel)
+    end)
+
+    it("combines the picker filters and sorts the visible table", function()
+      env.open("groups")
+      env.press("New group")
+      env.press("Choose a dungeon")
+      local stack = env.ns.Kit.fake.modal.stack
+      local fields = FakeKit.find_all(stack, "Field")
+      assert.are.same({ "Name", "Level", "Zone" }, { fields[1].opts.label, fields[2].opts.label, fields[3].opts.label })
+      assert.are.same({ weight = 3 }, fields[1].opts.layout)
+      assert.are.same({ width = 140 }, fields[2].opts.layout)
+      assert.are.same({ weight = 2 }, fields[3].opts.layout)
+      local function tableOptions()
+        return FakeKit.find(stack, "Table").opts
+      end
+      FakeKit.find_all(FakeKit.find(stack, "Field", "Name"), "EditBox")[1].opts.onChange("Scarlet")
+      FakeKit.find_all(FakeKit.find(stack, "Field", "Level"), "EditBox")[1].opts.onChange("30")
+      assert.are.equal(2, #tableOptions().rows)
+      FakeKit.find(stack, "Segmented").opts.onChange("Kalimdor")
+      assert.are.equal(0, #tableOptions().rows)
+      FakeKit.find(stack, "Segmented").opts.onChange("Eastern Kingdoms")
+      assert.are.equal("Scarlet Monastery - Graveyard", tableOptions().rows[1].cells.name)
+      tableOptions().onSort("level")
+      assert.is_true(tableOptions().sort.descending)
+      assert.are.equal("Scarlet Monastery", tableOptions().rows[1].cells.name)
+    end)
+
+    it("suggests catalog names while typing and preserves a complete wing title on selection", function()
+      env.open("groups")
+      env.press("New group")
+      local picker = env.find(env.page(), "Button", "Choose a dungeon")
+      assert.are.equal("primary", picker.opts.variant)
+      assert.are.equal("book", picker.opts.icon)
+      groupTitle().opts.onChange("Scarlet Mon", true)
+      local options = FakeKit.find_all(env.page(), "ListRow")
+      assert.are.equal(3, #options)
+      assert.are.equal("Scarlet Monastery", options[1].opts.title)
+      assert.are.equal("Scarlet Monastery - Graveyard", options[2].opts.title)
+      assert.are.equal("Recommended levels 30–38 · Tirisfal Glades", options[2].opts.subtitle)
+      FakeKit.press(options[2])
+      assert.are.equal("Scarlet Monastery - Graveyard", groupTitle().opts.text)
+      assert.are.same({}, FakeKit.find_all(env.page(), "ListRow"))
+    end)
+
     it("refuses an invalid level without sending anything and says why", function()
       env.open("groups")
       env.press("New group")
-      env.box("Deadmines").opts.onChange("Deadmines run")
+      groupTitle().opts.onChange("Deadmines run")
       local level = FakeKit.find_all(env.page(), "EditBox", function(node)
         return node.opts.numeric
       end)[1]
@@ -4106,8 +4186,8 @@ describe("Window smoke test: Groups", function()
       post()
       env.press("Edit")
       assert.is_truthy(env.text():find("Edit group", 1, true))
-      assert.are.equal("Deadmines run", env.box("Deadmines").opts.text)
-      env.box("Deadmines").opts.onChange("Renamed")
+      assert.are.equal("Deadmines run", groupTitle().opts.text)
+      groupTitle().opts.onChange("Renamed")
       env.press("Save")
       assert.are.equal("Renamed", env.ns.lfgService:Status().post.title)
       assert.are.equal(2, env.ns.lfgService:Status().post.rev)
