@@ -381,6 +381,11 @@ local function requestRows(service, own)
       and (not filters.state or filters.state == state)
       and matches(request.owner, filters.ownerQuery or "")
       and (not filters.compatible or service:Compatible(request, own))
+      and (
+        (not filters.assignedToMe and not filters.requestedByMe)
+        or (filters.assignedToMe and request.crafter == own)
+        or (filters.requestedByMe and request.owner == own)
+      )
     then
       local title, icon, link = Crafting.Title(request)
       local item = request.delivery and request.delivery.item or request.item
@@ -439,6 +444,23 @@ local function drawBoard(page, service, index)
       UI.Redraw()
     end,
   })
+  local personal = Kit.Row(page, { gap = 16, align = "center" })
+  Kit.Label(personal, { text = "", layout = { weight = 1 } })
+  local function personalToggle(text, key)
+    local group = Kit.Row(personal, { gap = 8, align = "center", layout = { width = "auto" } })
+    Kit.Label(group, { text = text, layout = { width = "auto" } })
+    Kit.Switch(group, {
+      label = "",
+      checked = filters[key] == true,
+      layout = { width = 40 },
+      onChange = function(value)
+        filters[key], filters.page = value, 1
+        UI.Redraw()
+      end,
+    })
+  end
+  personalToggle(L("Assigned to me"), "assignedToMe")
+  personalToggle(L("Requested by me"), "requestedByMe")
   if filtersOpen then
     local panel = Kit.Card(page, { gap = 12 })
     local labels = statuses()

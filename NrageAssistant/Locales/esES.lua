@@ -1558,6 +1558,8 @@ ns.Locale.Register("es", {
   ["Cancel request"] = "Cancelar solicitud",
   ["All states"] = "Todos los estados",
   ["Search"] = "Buscar",
+  ["Assigned to me"] = "Asignados a mí",
+  ["Requested by me"] = "Solicitados por mí",
   ["Specify the profession"] = "Especifica la profesión",
   ["Expiry in days"] = "Caducidad en días",
   ["Leave expiry blank for no deadline."] = "Deja la caducidad vacía para no establecer un límite.",
