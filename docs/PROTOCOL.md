@@ -568,6 +568,14 @@ seconds after login and whenever a scan finds a change.
 
 ## Crafting requests
 
+Terminal requests leave the board one hour after completion, cancellation or expiry (server time).
+The compact ranking entry is keyed by owner and request ID so repeated history pages cannot award it twice.
+Trusted GM/CoGM recovery pages may carry a validated ranking row alongside the existing request and action rows.
+Local tombstones retain the terminal revision for 24 hours. A completed ranking ID permanently rejects
+another request with that ID. A pending compact score waits for matching crafter evidence before it counts.
+Compact entries are capped at 5,000. Clients running the earlier crafting implementation cannot recover
+compact ranking rows. Existing message types and envelopes continue to be accepted.
+
 The four additive types use the existing envelope and channels. Clients without the feature ignore them.
 
 - `CRAFT_REQUEST` on GUILD is a revisioned record published by its owner. It contains the recipe or item ID

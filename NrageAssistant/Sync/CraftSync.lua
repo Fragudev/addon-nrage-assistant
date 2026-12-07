@@ -14,10 +14,12 @@ function Sync.Page(payload)
     end
     local request = row.request and Model.Request(row.request)
     local action = row.action and Model.Action(row.action)
-    if (request and action) or not (request or (action and action.kind == "deliver")) then
+    local ranking = row.ranking and Model.RankingRecord(row.ranking)
+    local count = (request and 1 or 0) + (action and 1 or 0) + (ranking and 1 or 0)
+    if count ~= 1 or (action and action.kind ~= "deliver") then
       return nil
     end
-    rows[#rows + 1] = { request = request, action = action }
+    rows[#rows + 1] = { request = request, action = action, ranking = ranking }
   end
   if #rows ~= #payload.rows then
     return nil
@@ -44,11 +46,19 @@ function Sync.SendHistory(comm, target)
   local data = comm.craftService.data
   local rows = {}
   for _, request in pairs(data.requests) do
-    rows[#rows + 1] = { request = request }
-    local delivery = request.delivery
-    local evidence = delivery and data.actions[Model.ActionKey(delivery)]
-    if Model.SameDelivery(delivery, evidence) then
-      rows[#rows + 1] = { action = evidence }
+    if not (data.tombstones and data.tombstones[Model.Key(request.owner, request.id)]) then
+      rows[#rows + 1] = { request = request }
+      local delivery = request.delivery
+      local evidence = delivery and data.actions[Model.ActionKey(delivery)]
+      if Model.SameDelivery(delivery, evidence) then
+        rows[#rows + 1] = { action = evidence }
+      end
+    end
+  end
+  for id, record in pairs(data.ranking or {}) do
+    if not record.pending then
+      rows[#rows + 1] =
+        { ranking = { id = id, player = record.player, points = record.points, completedAt = record.completedAt } }
     end
   end
   if #rows == 0 then
@@ -99,8 +109,18 @@ function Sync.Receive(comm, message, sender, history)
     for _, row in ipairs(message.p.rows) do
       if row.request then
         service:ApplyRequest(row.request, sender, true)
-      else
+      elseif row.action then
         service:ApplyAction(row.action, sender, true)
+      else
+        service.data.ranking = service.data.ranking or {}
+        local current = service.data.ranking[row.ranking.id]
+        if
+          (not current or current.pending)
+          and row.ranking.completedAt <= service.now() + ns.SyncRules.MAX_FUTURE_SKEW_SECONDS
+          and ns.SyncRules.CountKeys(service.data.ranking) < Model.RANKING_MAX
+        then
+          service.data.ranking[row.ranking.id] = row.ranking
+        end
       end
     end
     return true
@@ -228,6 +248,7 @@ function Sync.Start(comm)
     end,
   })
   comm.craftService = service
+  Model.Purge(service.data, service.now())
   ns.Platform.HookCraftItemLinks(ns.Kit.InsertCraftItemLink)
 
   local pending, index, refreshAt, expiresAt = {}, 1, service.now() + 25, nil
@@ -238,6 +259,9 @@ function Sync.Start(comm)
     local now = service.now()
     if expiresAt and expiresAt <= now then
       expiresAt = nil
+      ns.UI.RecipesChanged()
+    end
+    if Model.Purge(service.data, now) then
       ns.UI.RecipesChanged()
     end
     for _, request in pairs(service.data.requests) do

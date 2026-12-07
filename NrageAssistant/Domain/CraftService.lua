@@ -29,6 +29,7 @@ function Service:CanOffer(request, player)
 end
 
 function Service:ApplyRequest(raw, sender, history)
+  Model.Purge(self.data, self.now())
   local request = Model.Request(raw)
   if not request or (not history and request.owner ~= sender) then
     return false, "bad_request"
@@ -38,6 +39,13 @@ function Service:ApplyRequest(raw, sender, history)
     return false, "future"
   end
   local key = Model.Key(request.owner, request.id)
+  if self.data.ranking and self.data.ranking[key] then
+    return false, "stale"
+  end
+  local tombstone = self.data.tombstones and self.data.tombstones[key]
+  if tombstone and request.rev <= tombstone.rev then
+    return false, "stale"
+  end
   local current = self.data.requests[key]
   if current then
     if request.rev <= current.rev or current.state == "attended" or current.state == "cancelled" then
@@ -106,6 +114,15 @@ function Service:ApplyAction(raw, sender, history)
   local action = Model.Action(raw)
   if not action or (not history and action.actor ~= sender) then
     return false, "bad_action"
+  end
+  local record = self.data.ranking and self.data.ranking[Model.Key(action.owner, action.id)]
+  if record then
+    if Model.SameDelivery(record.pending, action) then
+      record.pending = nil
+      self.changed()
+      return true
+    end
+    return false, "stale"
   end
   local request = self:Get(action.owner, action.id)
   local valid = self:CheckAction(request, action)
@@ -199,6 +216,7 @@ function Service:Create(fields)
 end
 
 function Service:Update(id, step, revision, crafter)
+  Model.Purge(self.data, self.now())
   local request = self:Get(self.own(), id)
   if not request or request.rev ~= revision then
     return false, "stale"

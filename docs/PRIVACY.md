@@ -176,6 +176,10 @@ being republished, the other clients forget it six minutes after the last messag
 
 ## Crafting requests
 
+Completed, cancelled and expired requests are removed after one hour. Completed requests retain a compact
+record with the request ID, crafter, points and completion time for the cumulative classification.
+The terminal revision is retained locally for 24 hours to reject recent stale messages.
+
 Crafting requests use the guild addon channel. Members running the feature can see the requester, recipe or item,
 quantity, comments, priority, expiry, offers, selected crafter and confirmed delivery. The ranking shows character
 names and points. Requests and confirmations are saved locally, and a guild master or co-guild master can relay the

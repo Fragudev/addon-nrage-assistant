@@ -12,6 +12,8 @@ Model.MAX_ACTIONS = 3000
 Model.MAX_OPEN_PER_OWNER = 20
 Model.MAX_QUANTITY = 1000
 Model.MAX_PAGE = 12
+Model.FINAL_RETENTION_SECONDS = 3600
+Model.RANKING_MAX = 5000
 
 function Model.Item(value)
   if type(value) ~= "table" or not V.Int(value.id, 1, ns.Constants.RECIPE_ID_MAX) then
@@ -181,19 +183,37 @@ function Model.SameDelivery(left, right)
     and left.item.variant == right.item.variant
 end
 
-function Model.Ranking(requests, evidence)
+function Model.Ranking(requests, evidence, compact)
   local scores, rows = {}, {}
+  for _, record in pairs(compact or {}) do
+    if not record.pending then
+      local row = scores[record.player]
+      if not row then
+        row = { player = record.player, points = 0, count = 0, lastAt = 0 }
+        scores[record.player] = row
+        rows[#rows + 1] = row
+      end
+      row.points = row.points + record.points
+      row.count = row.count + 1
+      row.lastAt = math.max(row.lastAt, record.completedAt)
+    end
+  end
   for _, request in pairs(requests) do
     local delivery = request.delivery
-    if delivery and Model.SameDelivery(delivery, evidence[Model.ActionKey(delivery)]) then
+    if
+      delivery
+      and not (compact and compact[Model.Key(request.owner, request.id)])
+      and Model.SameDelivery(delivery, evidence[Model.ActionKey(delivery)])
+    then
       local row = scores[request.crafter]
       if not row then
-        row = { player = request.crafter, points = 0, count = 0 }
+        row = { player = request.crafter, points = 0, count = 0, lastAt = 0 }
         scores[request.crafter] = row
         rows[#rows + 1] = row
       end
       row.points = row.points + delivery.level * delivery.qty
       row.count = row.count + 1
+      row.lastAt = math.max(row.lastAt, request.updatedAt or request.createdAt)
     end
   end
   table.sort(rows, function(a, b)
@@ -203,6 +223,63 @@ function Model.Ranking(requests, evidence)
     return a.player < b.player
   end)
   return rows
+end
+
+function Model.Purge(data, now)
+  local changed = false
+  data.ranking = data.ranking or {}
+  for key, request in pairs(data.requests) do
+    local state = Model.State(request, now)
+    local final = state == "attended" or state == "cancelled" or state == "expired"
+    local finalAt = state == "expired" and request.expiresAt or request.updatedAt
+    if final and now - finalAt >= Model.FINAL_RETENTION_SECONDS then
+      local delivery = request.delivery
+      if delivery then
+        local id = Model.Key(delivery.owner, delivery.id)
+        if not data.ranking[id] and ns.SyncRules.CountKeys(data.ranking) < Model.RANKING_MAX then
+          data.ranking[id] = {
+            id = id,
+            player = delivery.actor,
+            points = delivery.level * delivery.qty,
+            completedAt = request.updatedAt or request.createdAt,
+            pending = not Model.SameDelivery(delivery, data.actions[Model.ActionKey(delivery)]) and delivery or nil,
+          }
+        end
+      end
+      data.tombstones = data.tombstones or {}
+      data.tombstones[key] = { rev = request.rev, expiresAt = now + 86400 }
+      data.requests[key] = nil
+      changed = true
+      for actionKey, action in pairs(data.actions) do
+        if action.owner == request.owner and action.id == request.id then
+          data.actions[actionKey] = nil
+        end
+      end
+    end
+  end
+  for key, tombstone in pairs(data.tombstones or {}) do
+    if tombstone.expiresAt <= now then
+      data.tombstones[key] = nil
+      changed = true
+    end
+  end
+  return changed
+end
+
+function Model.RankingRecord(value)
+  if
+    type(value) ~= "table"
+    or not (
+      V.Text(value.id, 161)
+      and value.id:match("^[^:]+:[%w_-]+$")
+      and ns.EventModel.IsCharacterKey(value.player)
+      and V.Int(value.points, 1, 9999000)
+      and V.Int(value.completedAt, 1, Model.MAX_TIME)
+    )
+  then
+    return nil
+  end
+  return { id = value.id, player = value.player, points = value.points, completedAt = value.completedAt }
 end
 
 ns.CraftModel = Model

@@ -322,6 +322,8 @@ function Store.GetCrafting(db)
   local data = ensureTable(db.global, "crafting")
   ensureTable(data, "requests")
   ensureTable(data, "actions")
+  ensureTable(data, "ranking")
+  ensureTable(data, "tombstones")
   return data
 end
 

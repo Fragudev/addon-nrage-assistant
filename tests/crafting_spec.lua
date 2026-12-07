@@ -97,7 +97,7 @@ describe("Guild crafting", function()
     assert.is_true(owner:Update(id, "confirm", 2))
     assert.is_false(owner:Update(id, "confirm", 2))
     assert.are.same(
-      { { player = "Ann", points = 220, count = 1 } },
+      { { player = "Ann", points = 220, count = 1, lastAt = 1000 } },
       Model.Ranking(owner.data.requests, owner.data.actions)
     )
 
