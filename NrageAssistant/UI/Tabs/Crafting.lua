@@ -455,12 +455,29 @@ local function drawBoard(page, service, index)
       checked = filters[key] == true,
       layout = { width = 40 },
       onChange = function(value)
+        if value then
+          -- Personal views are mutually exclusive with the compatibility view.
+          filters.compatible = false
+        end
         filters[key], filters.page = value, 1
         UI.Redraw()
       end,
     })
   end
-  quickToggle(L("Only craftable by me"), "compatible")
+  Kit.Chip(controls, {
+    text = L("Only craftable by me"),
+    fixed = true,
+    active = filters.compatible == true,
+    color = "success",
+    layout = { width = "auto" },
+    onToggle = function(value)
+      filters.compatible, filters.page = value, 1
+      if value then
+        filters.assignedToMe, filters.requestedByMe = false, false
+      end
+      UI.Redraw()
+    end,
+  })
   quickToggle(L("Assigned to me"), "assignedToMe")
   quickToggle(L("Requested by me"), "requestedByMe")
   if filtersOpen then
