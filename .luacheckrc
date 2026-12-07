@@ -66,6 +66,7 @@ read_globals = {
   "C_TradeSkillUI",
   "ChatFrameUtil",
   "ChatFrame_OpenChat",
+  "hooksecurefunc",
   "GetLootSlotInfo",
   "GetLootSlotLink",
   "GetNumLootItems",

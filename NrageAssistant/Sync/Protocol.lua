@@ -742,6 +742,18 @@ local VALIDATORS = {
   LFG_POST = validateLfgPost,
   LFG_APPLY = validateLfgApply,
   RECIPES = validateRecipes,
+  CRAFT_REQUEST = function(payload)
+    return ns.CraftModel.Request(payload)
+  end,
+  CRAFT_ACTION = function(payload)
+    return ns.CraftModel.Action(payload)
+  end,
+  CRAFT_SYNC_REQ = function()
+    return {}
+  end,
+  CRAFT_SYNC_DATA = function(payload)
+    return ns.CraftSync.Page(payload)
+  end,
   PVP_SEASON = seasonValidator("ValidateSeason"),
   PVP_MISSION = seasonValidator("ValidateMission"),
   PVP_PRIZES = seasonValidator("ValidatePrizes"),

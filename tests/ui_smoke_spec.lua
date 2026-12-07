@@ -34,6 +34,7 @@ local function load_window(locale)
     "Core/Locale",
     "Locales/esES",
     "Core/Validate",
+    "Core/Store",
     "Domain/Settings",
     "Domain/Throttle",
     "Domain/PvPService",
@@ -48,6 +49,8 @@ local function load_window(locale)
     "Sync/PvPSeasonSync",
     "Domain/RosterService",
     "Domain/RecipeService",
+    "Domain/CraftModel",
+    "Domain/CraftService",
     "Domain/EventModel",
     "Domain/EventService",
     "Domain/LootModel",
@@ -113,6 +116,7 @@ local function load_window(locale)
     "UI/Tabs/PvPIntel",
     "UI/Tabs/Blacklist",
     "UI/Tabs/Rules",
+    "UI/Tabs/Crafting",
     "UI/Tabs/Professions",
     "UI/Tabs/Groups",
     "UI/Tabs/Installs",
@@ -3479,6 +3483,53 @@ describe("Window smoke test: Professions", function()
     assert.is_falsy(text:find("Elixir of Might", 1, true))
     FakeKit.find_all(env.page(), "EditBox")[1].opts.onChange("zzz", true)
     assert.is_truthy(env.text():find("No recipe matches", 1, true))
+  end)
+end)
+
+describe("Window smoke test: crafting requests", function()
+  local env
+
+  after_each(function()
+    pcall(env.close)
+  end)
+
+  it("publishes a selected recipe, shows the request details and opens the artisans ranking", function()
+    env = build("Member")
+    env.recipeNames = { [10] = "Elixir of Might" }
+    env.ns.db.global.recipes["Ann-Realm"] = { [171] = { name = "Alchemy", ids = { 10 }, rev = 1 } }
+    local ns = env.ns
+    ns.Platform.ParseCraftItemLink = function() end
+    ns.Platform.CraftItemDetails = function() end
+    local service = ns.CraftService.New({
+      data = ns.Store.GetCrafting(ns.db),
+      own = function()
+        return "Member"
+      end,
+      now = ns.Platform.ServerTime,
+      newId = function()
+        return "ui-request"
+      end,
+      send = function() end,
+      changed = function() end,
+      professions = function()
+        return {}
+      end,
+    })
+    ns.comm.craftService = service
+    env.open("professions")
+    local function click(label)
+      local button = assert(FakeKit.find(env.page(), "Button", label))
+      button.opts.onClick()
+    end
+    click("Request crafting")
+    assert.is_truthy(env.text():find("Elixir of Might", 1, true))
+    click("Publish request")
+    assert.are.equal(10, service:Get("Member", "ui-request").recipe)
+    assert.is_truthy(env.text():find("Requested", 1, true))
+    click("Show request details")
+    assert.is_not_nil(FakeKit.find(env.page(), "Button", "Cancel request"))
+    click("Artisans")
+    assert.is_truthy(env.text():find("No completed crafting requests yet.", 1, true))
   end)
 end)
 

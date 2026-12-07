@@ -317,6 +317,14 @@ function Store.Load(raw, targetVersion)
   return db
 end
 
+-- Additive storage so older clients can still open the same SavedVariables.
+function Store.GetCrafting(db)
+  local data = ensureTable(db.global, "crafting")
+  ensureTable(data, "requests")
+  ensureTable(data, "actions")
+  return data
+end
+
 function Store.GetChar(db, identityKey)
   local char = ensureTable(db.chars, identityKey)
   ensureTable(char, "profile")

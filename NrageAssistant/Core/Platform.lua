@@ -1611,6 +1611,69 @@ function Platform.GetRecipeInfo(recipeId)
   return next(result) and result or nil
 end
 
+-- Item links include player context (enchant, gems, unique ID, link level and spec).
+-- Keep the base ID and the suffix, bonuses and modifiers that describe the item variant.
+function Platform.ParseCraftItemLink(link)
+  if type(link) ~= "string" or #link > 1024 then
+    return nil
+  end
+  local body = link:match("|Hitem:([%d:%-]+)|h")
+  if not body then
+    return nil
+  end
+  local fields = {}
+  for field in (body .. ":"):gmatch("(.-):") do
+    fields[#fields + 1] = field
+  end
+  local id = tonumber(fields[1])
+  local variant = { tostring(tonumber(fields[7]) or 0) }
+  for index = 11, #fields do
+    variant[#variant + 1] = tostring(tonumber(fields[index]) or 0)
+  end
+  while #variant > 1 and variant[#variant] == "0" do
+    table.remove(variant)
+  end
+  return ns.CraftModel.Item({ id = id, variant = table.concat(variant, ":") })
+end
+
+function Platform.CraftItemLink(item)
+  if not item then
+    return nil
+  end
+  local suffix, extra = (item.variant or "0"):match("^([%-0-9]+)(.*)$")
+  return ("item:%d:0:0:0:0:0:%s:0:0:0%s"):format(item.id, suffix, extra)
+end
+
+-- Returns the name, item level and display link. A name without a level means the item has loaded.
+function Platform.CraftItemDetails(item)
+  local lookup = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if lookup and item then
+    local key = item.variant and Platform.CraftItemLink(item) or item.id
+    local ok, name, link, _, level = pcall(lookup, key)
+    if ok and type(name) == "string" and name ~= "" then
+      if item.variant and C_Item and C_Item.GetDetailedItemLevelInfo then
+        local detailed, current = pcall(C_Item.GetDetailedItemLevelInfo, key)
+        if detailed and ns.Validate.Int(current, 1, 9999) then
+          level = current
+        end
+      end
+      return name, ns.Validate.Int(level, 1, 9999) and level or 5, link
+    end
+  end
+end
+
+-- Like the chat, prefer the game's hyperlink insertion hook when available.
+function Platform.HookCraftItemLinks(insert)
+  if not hooksecurefunc then
+    return
+  end
+  if ChatFrameUtil and type(ChatFrameUtil.InsertLink) == "function" then
+    hooksecurefunc(ChatFrameUtil, "InsertLink", insert)
+  elseif type(_G.ChatEdit_InsertLink) == "function" then
+    hooksecurefunc("ChatEdit_InsertLink", insert)
+  end
+end
+
 -- Opens the chat edit box with `text` typed in, so the player decides whether to press Enter. The addon never
 -- sends a whisper itself. false when the client has no such call (not measured on Forever yet).
 function Platform.CanPrefillChat()

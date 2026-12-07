@@ -38,6 +38,8 @@ Domain\RosterService.lua
 Domain\PvPSeasonModel.lua
 Domain\PvPSeasonService.lua
 Domain\RecipeService.lua
+Domain\CraftModel.lua
+Domain\CraftService.lua
 Domain\EventModel.lua
 Domain\EventService.lua
 Domain\LootModel.lua
@@ -95,6 +97,7 @@ Sync\ReadinessRulesSync.lua
 Sync\RosterSync.lua
 Sync\PvPSeasonSync.lua
 Sync\RecipeSync.lua
+Sync\CraftSync.lua
 Sync\PositionSync.lua
 Sync\IntelSync.lua
 Sync\LfgSync.lua
@@ -140,6 +143,7 @@ UI\Tabs\PvPAdmin.lua
 UI\Tabs\PvPIntel.lua
 UI\Tabs\Blacklist.lua
 UI\Tabs\Rules.lua
+UI\Tabs\Crafting.lua
 UI\Tabs\Professions.lua
 UI\Tabs\Groups.lua
 UI\Tabs\Installs.lua

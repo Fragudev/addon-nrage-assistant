@@ -54,6 +54,8 @@ local ACTIONS = {
   edit_own_profile = EVERYONE,
   -- Posting a group, applying to one and inviting an applicant (docs/LFG_PLAN.md).
   lfg_use = EVERYONE,
+  craft_use = EVERYONE,
+  craft_relay = GLOBAL_ONLY,
   -- Sharing the own map position and showing the others.
   position_share = EVERYONE,
   pvp_publish = EVERYONE,

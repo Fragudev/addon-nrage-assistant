@@ -72,6 +72,7 @@ function Comm.New(deps)
     onApproverHello = deps.onApproverHello,
     -- Ledger pages arrive in bursts (one whisper per page), so they have a limit of their own.
     ledgerInbox = deps.ledgerInbox or ns.Inbox.New({ maxPerWindow = ns.Constants.PVP_LEDGER_PAGES_MAX }),
+    craftInbox = ns.Inbox.New({ maxPerWindow = 90 }),
     ledgerServed = {},
     ledgerServedCount = 0,
     lastLedgerRequestAt = nil,
@@ -377,6 +378,9 @@ function Comm:HandleMessage(text, sender, channel)
   if ns.RecipeSync.IsRecipeMessage(message.t) then
     return self:HandleRecipes(sender, message)
   end
+  if message.t == "CRAFT_REQUEST" or message.t == "CRAFT_ACTION" or message.t == "CRAFT_SYNC_REQ" then
+    return ns.CraftSync.Receive(self, message, sender)
+  end
   -- SYNC_DATA is only ever accepted as a whisper.
   return false, "wrong_channel"
 end
@@ -607,7 +611,10 @@ function Comm:HandleWhisper(text, sender)
   end
   local now = self.now()
   local expectingLedger = self.ledgerExpectedUntil ~= nil and now <= self.ledgerExpectedUntil
-  local limiter = expectingLedger and self.ledgerInbox or self.snapshotInbox
+  local expectingCraft = self.craftExpectedUntil
+    and now <= self.craftExpectedUntil
+    and ns.PermissionService.Can(role, "craft_relay")
+  local limiter = expectingCraft and self.craftInbox or (expectingLedger and self.ledgerInbox or self.snapshotInbox)
   if not limiter:AllowRate(sender, now) then
     return false, "rate_limited"
   end
@@ -624,7 +631,16 @@ function Comm:HandleWhisper(text, sender)
   if not message then
     return false, reason
   end
+  if message.t == "CRAFT_SYNC_DATA" then
+    if not self.inbox:MarkSeen(sender .. "\n" .. message.id) then
+      return false, "duplicate"
+    end
+    return ns.CraftSync.Receive(self, message, sender, true)
+  end
   if message.t == "PVP_LEDGER_DATA" then
+    if expectingCraft and not self.ledgerInbox:AllowRate(sender, now) then
+      return false, "rate_limited"
+    end
     if not expectingLedger then
       return false, "unsolicited"
     end
@@ -637,7 +653,7 @@ function Comm:HandleWhisper(text, sender)
     return false, "wrong_channel"
   end
   -- Each snapshot costs a lot to decode: while the loose ledger limit applied above, the strict one still counts.
-  if expectingLedger and not self.snapshotInbox:AllowRate(sender, now) then
+  if (expectingLedger or expectingCraft) and not self.snapshotInbox:AllowRate(sender, now) then
     return false, "rate_limited"
   end
   if not self.inbox:MarkSeen(sender .. "\n" .. message.id) then
@@ -1667,6 +1683,8 @@ function Comm.Start()
     schedule = C_Timer.After,
     random = math.random,
   })
+
+  ns.CraftSync.Start(comm)
 
   local receiver = {}
   AceComm:Embed(receiver)

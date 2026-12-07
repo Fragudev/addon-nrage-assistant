@@ -709,6 +709,13 @@ Kit.Define("EditBox", {
   end,
 })
 
+function Kit.InsertCraftItemLink(link)
+  local edit = focusedEdit
+  if edit and edit.opts and edit.opts.onItemLink and ns.Platform.ParseCraftItemLink(link) then
+    edit.opts.onItemLink(link)
+  end
+end
+
 -- Is the player typing in a kit edit box? (The chat box does not count.)
 function Kit.HasEditFocus()
   return focusedEdit ~= nil

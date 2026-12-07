@@ -156,6 +156,15 @@ local function drawResults(region, index)
     })
     Kit.Label(row, { text = recipe.professionName, color = "dim", style = "small", layout = { width = 110 } })
     askDropdown(row, recipe)
+    if ns.comm and ns.comm.craftService then
+      Kit.Button(row, {
+        text = L("Request crafting"),
+        layout = { width = "auto" },
+        onClick = function()
+          ns.CraftingUI.FromRecipe(recipe)
+        end,
+      })
+    end
   end
   if data.shown < data.total then
     Kit.Label(region, {
@@ -175,6 +184,10 @@ UI.Register("professions", function(page)
     title = L("Professions"),
     description = L("Who in the guild can craft a recipe. Members share their recipes by themselves."),
   })
+  local index = currentIndex()
+  if ns.CraftingUI.DrawNavigation(page, index) then
+    return
+  end
   if not ns.Platform.RecipeScanAvailable() then
     Kit.Banner(page, {
       kind = "warning",
@@ -183,7 +196,6 @@ UI.Register("professions", function(page)
   end
   myProfessions(page)
 
-  local index = currentIndex()
   local region
   local bar = Kit.Row(page, { gap = 10, align = "center" })
   Kit.EditBox(bar, {
