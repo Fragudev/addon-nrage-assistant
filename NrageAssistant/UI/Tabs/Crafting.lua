@@ -427,27 +427,13 @@ local function drawBoard(page, service, index)
       UI.Redraw()
     end,
   })
-  local controls = Kit.Row(page, { gap = 16, align = "center" })
+  local controls = Kit.Flow(page, { gap = 12, rowGap = 2 })
   button(controls, filtersOpen and L("Hide filters") or L("Filters"), function()
     filtersOpen = not filtersOpen
     UI.Redraw()
   end)
-  Kit.Label(controls, { text = "", layout = { weight = 1 } })
-  local craftable = Kit.Row(controls, { gap = 8, align = "center", layout = { width = "auto" } })
-  Kit.Label(craftable, { text = L("Only craftable by me"), layout = { width = "auto" } })
-  Kit.Switch(craftable, {
-    label = "",
-    checked = filters.compatible,
-    layout = { width = 40 },
-    onChange = function(value)
-      filters.compatible, filters.page = value, 1
-      UI.Redraw()
-    end,
-  })
-  local personal = Kit.Row(page, { gap = 16, align = "center" })
-  Kit.Label(personal, { text = "", layout = { weight = 1 } })
-  local function personalToggle(text, key)
-    local group = Kit.Row(personal, { gap = 8, align = "center", layout = { width = "auto" } })
+  local function quickToggle(text, key)
+    local group = Kit.Row(controls, { gap = 6, align = "center", layout = { width = "auto" } })
     Kit.Label(group, { text = text, layout = { width = "auto" } })
     Kit.Switch(group, {
       label = "",
@@ -459,8 +445,9 @@ local function drawBoard(page, service, index)
       end,
     })
   end
-  personalToggle(L("Assigned to me"), "assignedToMe")
-  personalToggle(L("Requested by me"), "requestedByMe")
+  quickToggle(L("Only craftable by me"), "compatible")
+  quickToggle(L("Assigned to me"), "assignedToMe")
+  quickToggle(L("Requested by me"), "requestedByMe")
   if filtersOpen then
     local panel = Kit.Card(page, { gap = 12 })
     local labels = statuses()
