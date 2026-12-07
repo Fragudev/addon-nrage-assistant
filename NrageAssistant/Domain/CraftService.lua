@@ -257,7 +257,7 @@ function Service:Update(id, step, revision, crafter)
   return self:Publish(changed)
 end
 
-function Service:Act(owner, id, revision, kind, item, level)
+function Service:Act(owner, id, revision, kind, item, level, note)
   local request = self:Get(owner, id)
   if not request or request.rev ~= revision then
     return false, "stale"
@@ -275,6 +275,7 @@ function Service:Act(owner, id, revision, kind, item, level)
     item = item,
     level = level,
     qty = kind == "deliver" and request.qty or nil,
+    note = kind == "offer" and note or nil,
   }
   local ok, reason = self:ApplyAction(action, actor)
   if ok then

@@ -4,7 +4,15 @@ local UI, Kit, L = ns.UI, ns.Kit, ns.L
 local Model = ns.CraftModel
 local Crafting = {}
 local view, selected, draft = "recipes", nil, nil
-local filters = { prof = false, state = false, text = "", query = "", owner = "", compatible = false }
+local filters = {
+  prof = false,
+  state = false,
+  text = "",
+  query = "",
+  owner = "",
+  compatible = false,
+  offerNotes = {},
+}
 local rankingSort = { key = "points", descending = true }
 local filtersOpen = false
 
@@ -249,6 +257,15 @@ end
 
 local function drawDetails(parent, service, request, own)
   local state = Model.State(request, service.now())
+  local requestKey = Model.Key(request.owner, request.id)
+  local function offerFor(actor)
+    return service.data.actions[Model.ActionKey({
+      owner = request.owner,
+      id = request.id,
+      actor = actor,
+      kind = "offer",
+    })]
+  end
   Kit.KeyValue(parent, {
     label = L("Profession"),
     value = ns.Professions.NameForId(request.prof, L("unknown")),
@@ -283,12 +300,29 @@ local function drawDetails(parent, service, request, own)
     end)
   end
   if service:CanOffer(request, own) then
-    local offer = service.data.actions[Model.ActionKey({ id = request.id, owner = request.owner, actor = own })]
+    local offer = offerFor(own)
     if offer and offer.rev == request.rev then
       Kit.Label(parent, { text = L("Offer sent") })
+      if offer.note then
+        Kit.Label(parent, { text = L("Offer note: %s"):format(offer.note), color = "muted", wrap = true })
+      end
     else
+      local noteField = Kit.Field(parent, { label = L("Offer note (optional)") })
+      Kit.TextArea(noteField, {
+        text = filters.offerNotes[requestKey] or "",
+        placeholder = L("Add a message for the requester"),
+        height = 48,
+        onChange = function(text)
+          filters.offerNotes[requestKey] = text
+        end,
+      })
       button(parent, L("I can craft this"), function()
-        result(service:Act(request.owner, request.id, request.rev, "offer"))
+        local note = filters.offerNotes[requestKey]
+        note = note and note:gsub("%s+", " "):match("^%s*(.-)%s*$") or nil
+        if note == "" then
+          note = nil
+        end
+        result(service:Act(request.owner, request.id, request.rev, "offer", nil, nil, note))
       end)
     end
   end
@@ -299,12 +333,20 @@ local function drawDetails(parent, service, request, own)
     end
     if own == request.owner then
       for _, crafter in ipairs(offers) do
+        local offer = offerFor(crafter)
+        if offer and offer.note then
+          Kit.Label(parent, { text = L("Offer from %s: %s"):format(crafter, offer.note), color = "muted", wrap = true })
+        end
         button(parent, L("Assign to %s"):format(crafter), function()
           result(service:Update(request.id, "assign", request.rev, crafter))
         end)
       end
     end
   elseif state == "assigned" then
+    local offer = offerFor(request.crafter)
+    if offer and offer.note then
+      Kit.Label(parent, { text = L("Offer note: %s"):format(offer.note), color = "muted", wrap = true })
+    end
     local proposal = service.data.actions[Model.ActionKey({
       owner = request.owner,
       id = request.id,
@@ -565,7 +607,15 @@ local function drawBoard(page, service, index)
     local actions = Kit.Row(panel, { gap = 8, align = "center" })
     Kit.Label(actions, { text = "", layout = { weight = 1 } })
     button(actions, L("Clear filters"), function()
-      filters = { prof = false, state = false, text = "", query = "", owner = "", compatible = false }
+      filters = {
+        prof = false,
+        state = false,
+        text = "",
+        query = "",
+        owner = "",
+        compatible = false,
+        offerNotes = {},
+      }
       UI.Redraw()
     end)
     Kit.Button(actions, {
@@ -681,18 +731,37 @@ function Crafting.DrawNavigation(page, index)
         { caption = L("Completed requests"), value = tostring(own and own.count or 0) },
       },
     })
-    local leaders = Kit.Card(page, { title = L("Leading crafters"), gap = 8 })
-    local podium = {}
-    for position = 1, 3 do
-      local leader = rows[position]
-      podium[#podium + 1] = {
-        title = L("Position %d"):format(position),
-        titleColor = Kit.Theme.PositionToken(position),
-        value = leader and L("%s · %d points"):format(leader.player, leader.points) or "-",
+    local rewards = Kit.Card(page, { title = L("Ranking rewards"), gap = 8 })
+    local tierRows = {
+      { key = "1", label = L("1st"), color = "gold" },
+      { key = "2", label = L("2nd"), color = "silver" },
+      { key = "3", label = L("3rd"), color = "bronze" },
+      { key = "4-6", label = L("4th-6th"), color = "accent" },
+      { key = "7-10", label = L("7th-10th"), color = "muted" },
+    }
+    local tierByPosition = function(position)
+      if position == 1 then
+        return tierRows[1]
+      elseif position == 2 then
+        return tierRows[2]
+      elseif position == 3 then
+        return tierRows[3]
+      elseif position and position <= 6 then
+        return tierRows[4]
+      elseif position and position <= 10 then
+        return tierRows[5]
+      end
+    end
+    local tierList = {}
+    for _, tier in ipairs(tierRows) do
+      tierList[#tierList + 1] = {
+        title = tier.label,
+        titleColor = tier.color,
+        value = "-",
         valueColor = "text",
       }
     end
-    Kit.List(leaders, { rows = podium })
+    Kit.List(rewards, { rows = tierList })
     local keys = { name = "player", points = "points", count = "count", last = "lastAt" }
     table.sort(rows, function(a, b)
       local key = keys[rankingSort.key] or "points"
@@ -711,6 +780,10 @@ function Crafting.DrawNavigation(page, index)
         cells = {
           position = { text = tostring(row.position), color = ns.Kit.Theme.PositionToken(row.position) },
           name = { text = row.player, color = row.player == service.own() and "info" or nil },
+          tier = tierByPosition(row.position) and {
+            widget = "badge",
+            opts = { text = tierByPosition(row.position).label, color = tierByPosition(row.position).color },
+          } or "-",
           points = { text = tostring(row.points), style = "smallMedium" },
           count = tostring(row.count),
           last = row.lastAt and ns.Platform.FormatDate(row.lastAt) or "-",
@@ -721,6 +794,7 @@ function Crafting.DrawNavigation(page, index)
       columns = {
         { key = "position", title = L("Position"), width = 36, align = "RIGHT", fit = true },
         { key = "name", title = L("Character"), weight = 2, sortable = true },
+        { key = "tier", title = L("Prize"), weight = 1, fit = true },
         { key = "points", title = L("Points"), width = 72, align = "RIGHT", fit = true, sortable = true },
         { key = "count", title = L("Completed requests"), width = 100, align = "RIGHT", fit = true, sortable = true },
         { key = "last", title = L("Last request"), weight = 1, fit = true, sortable = true },

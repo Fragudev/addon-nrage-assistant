@@ -140,11 +140,21 @@ function Model.Action(value)
   end
   local item
   if value.kind == "deliver" then
+    if value.note ~= nil then
+      return nil
+    end
     item = Model.Item(value.item)
     if not (item and V.Int(value.level, 1, 9999) and V.Int(value.qty, 1, Model.MAX_QUANTITY)) then
       return nil
     end
-  elseif value.item ~= nil or value.level ~= nil or value.qty ~= nil then
+  elseif value.kind == "offer" then
+    if value.item ~= nil or value.level ~= nil or value.qty ~= nil then
+      return nil
+    end
+    if value.note ~= nil and not V.Text(value.note, 240) then
+      return nil
+    end
+  elseif value.item ~= nil or value.level ~= nil or value.qty ~= nil or value.note ~= nil then
     return nil
   end
   return {
@@ -156,6 +166,7 @@ function Model.Action(value)
     item = item,
     qty = value.qty,
     level = value.level,
+    note = value.note,
   }
 end
 

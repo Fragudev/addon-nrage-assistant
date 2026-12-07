@@ -182,8 +182,9 @@ The terminal revision is retained locally for 24 hours to reject recent stale me
 
 Crafting requests use the guild addon channel. Members running the feature can see the requester, recipe or item,
 quantity, comments, priority, expiry, offers, selected crafter and confirmed delivery. The ranking shows character
-names and points. Requests and confirmations are saved locally, and a guild master or co-guild master can relay the
-history to another guild member. A reply via the chat box is sent by the player through the game's whisper channel.
+names and points. Offer notes are shared with the requester and selected crafter as part of the offer. Requests and
+confirmations are saved locally, and a guild master or co-guild master can relay the history to another guild member.
+A reply via the chat box is sent by the player through the game's whisper channel.
 
 ## Taking data back
 

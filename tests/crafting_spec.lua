@@ -112,6 +112,25 @@ describe("Guild crafting", function()
     assert.is_false(deliver(ben, buyer[2], "Owner"))
   end)
 
+  it("keeps an optional note on the manufacturer's offer", function()
+    assert.is_true(owner:Create({ name = "Custom potion", prof = 171, qty = 1 }))
+    assert.is_true(deliver(ann, buyer[1], "Owner"))
+    assert.is_true(ann:Act("Owner", id, 1, "offer", nil, nil, "I can make this today"))
+    local offer = ann.data.actions[Model.ActionKey({ owner = "Owner", id = id, actor = "Ann", kind = "offer" })]
+    assert.are.equal("I can make this today", offer.note)
+    assert.is_nil(Model.Action({
+      id = id,
+      owner = "Owner",
+      actor = "Ann",
+      rev = 1,
+      kind = "deliver",
+      note = "not allowed here",
+      item = { id = 9 },
+      level = 5,
+      qty = 1,
+    }))
+  end)
+
   it("requires a concrete item for a name-only request and invalidates a rejected proposal", function()
     assign({ name = "My potion", prof = 171, qty = 10 })
     assert.is_false(ann:Act("Owner", id, 2, "deliver"))

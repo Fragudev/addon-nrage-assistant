@@ -606,14 +606,17 @@ Open requests with no offers show a message while they wait for a crafter.
 Use **Search** or Enter for text. Profession, state, and linked item filters apply as soon as they change.
 **Clear filters** resets the search. Other members can reply by whisper and
 offer to craft. The requester chooses one crafter. Once the full quantity is delivered, the crafter reviews and
-confirms the exact item and the requester confirms receipt. For a request by name, the crafter links the item at
+can include an optional note in the offer, visible to both players. The crafter confirms the exact item and the
+requester confirms receipt. For a request by name, the crafter links the item at
 delivery. A different item requires a new request. An active assignment can be cancelled or returned to the board.
 The requester can also return a proposed delivery for correction.
 
 Open **Classification** for the cumulative character ranking. Completed, cancelled, and expired requests remain visible
 for one hour, then their operational records are removed. A compact score record preserves the ranking. Each completed
 request contributes item level times the full quantity once. A loaded item with no usable level counts as level 5. Both
-players see the proposed points before they confirm. Requests and confirmations are saved across logouts and reloads.
+players see the proposed points before they confirm. The classification uses the same five position categories as PvP
+(1st, 2nd, 3rd, 4th-6th and 7th-10th), with a personal position and points summary. Requests and confirmations are
+saved across logouts and reloads.
 
 
 The **Professions** tab (Guild group) answers "who can craft this?". Type part of a recipe name in the search box,
