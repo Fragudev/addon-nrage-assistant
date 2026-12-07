@@ -566,6 +566,24 @@ profession, 12 professions per member, 500 members, 100 half-received lists. The
 recipes changed, so an unchanged scan sends nothing. Recipes are not part of the snapshot: they are resent 30 to 60
 seconds after login and whenever a scan finds a change.
 
+## Crafting requests
+
+The four additive types use the existing envelope and channels. Clients without the feature ignore them.
+
+- `CRAFT_REQUEST` on GUILD is a revisioned record published by its owner. It contains the recipe or item ID
+  (or a plain name), quantity, optional comment, priority and expiry. It carries the selected crafter when assigned,
+  and the accepted proposal when fulfilled. Item links are represented by a numeric ID and optional variant fields.
+- `CRAFT_ACTION` on GUILD identifies the exact request revision and actor. The actor must be the sender.
+  Offers apply to open requests. A delivery proposal, release or cancellation requires the assigned crafter.
+  A delivery proposal includes the item, full quantity and level. The requester must separately publish an
+  accepted delivery matching that proposal. Ranking points require both records.
+- `CRAFT_SYNC_REQ` on GUILD opens a recovery window. Only the GM and CoGM can relay `CRAFT_SYNC_DATA`
+  over WHISPER. Each bounded page contains up to 12 requests and authenticated crafter proposals already held
+  by the relay. Owners periodically resend their open requests, and actors resend applicable actions. Recovery
+  requires an online client holding the relevant record.
+- Each client stores up to 3,000 requests and 3,000 actions. A requester can have at most 20 active requests.
+  Revisions and terminal records protect against replays. The in-game server clock determines expiry.
+
 ## Deletions
 
 A `DELETE` removes the record and leaves a **tombstone** (`E:<eventId>` or `A:<eventId>:<assignmentId>`; the

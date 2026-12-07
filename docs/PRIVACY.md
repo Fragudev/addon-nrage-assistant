@@ -174,6 +174,13 @@ after a UI reload. Closing the post or logging in normally clears that local cop
 outgoing application are kept in memory. When the leader closes a post, the others drop it at once. If a post stops
 being republished, the other clients forget it six minutes after the last message.
 
+## Crafting requests
+
+Crafting requests use the guild addon channel. Members running the feature can see the requester, recipe or item,
+quantity, comments, priority, expiry, offers, selected crafter and confirmed delivery. The ranking shows character
+names and points. Requests and confirmations are saved locally, and a guild master or co-guild master can relay the
+history to another guild member. A reply via the chat box is sent by the player through the game's whisper channel.
+
 ## Taking data back
 
 - A sheet that was already published **cannot be recalled** from the clients that received it.
