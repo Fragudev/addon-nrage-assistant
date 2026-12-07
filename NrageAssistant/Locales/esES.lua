@@ -1537,7 +1537,7 @@ ns.Locale.Register("es", {
   ["New request"] = "Nueva solicitud",
   ["Quantity"] = "Cantidad",
   ["Optional comment"] = "Comentario opcional",
-  ["Enter an expiry from 1 to 365 days, or leave it blank."] = "Escribe una caducidad de 1 a 365 días o deja el campo vacío.",
+  ["Enter an expiry from 1 to 7 days, or leave it blank."] = "Escribe una caducidad de 1 a 7 días o deja el campo vacío.",
   ["%s × %d · item level %d · %d points"] = "%s × %d · nivel de objeto %d · %d puntos",
   ["Created on"] = "Fecha de creación",
   ["No expiry"] = "Sin caducidad",

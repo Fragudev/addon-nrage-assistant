@@ -248,6 +248,7 @@ function Sync.Start(comm)
     end,
   })
   comm.craftService = service
+  service:CancelInactive()
   Model.Purge(service.data, service.now())
   ns.Platform.HookCraftItemLinks(ns.Kit.InsertCraftItemLink)
 
@@ -257,6 +258,7 @@ function Sync.Start(comm)
       return
     end
     local now = service.now()
+    service:CancelInactive()
     if expiresAt and expiresAt <= now then
       expiresAt = nil
       ns.UI.RecipesChanged()

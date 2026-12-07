@@ -257,6 +257,34 @@ function Service:Update(id, step, revision, crafter)
   return self:Publish(changed)
 end
 
+-- The requester is authoritative for automatic inactivity cancellation. This keeps the
+-- cancellation as a normal revision so other clients converge through the existing protocol.
+function Service:CancelInactive()
+  local now = self.now()
+  local cancelled = false
+  for _, request in pairs(self.data.requests) do
+    if
+      request.owner == self.own()
+      and (request.state == "requested" or request.state == "assigned")
+      and now - request.updatedAt >= Model.INACTIVITY_SECONDS
+    then
+      local changed = {}
+      for key, value in pairs(request) do
+        changed[key] = value
+      end
+      changed.rev = request.rev + 1
+      changed.updatedAt = now
+      changed.state = "cancelled"
+      changed.crafter = nil
+      changed.delivery = nil
+      if self:Publish(changed) then
+        cancelled = true
+      end
+    end
+  end
+  return cancelled
+end
+
 function Service:Act(owner, id, revision, kind, item, level, note)
   local request = self:Get(owner, id)
   if not request or request.rev ~= revision then

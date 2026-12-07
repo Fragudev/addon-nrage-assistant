@@ -596,7 +596,7 @@ itself; nothing is shared until you claim.
 Open **Crafting requests** in Professions to filter by profession, object, recipe, state, requester, or compatibility.
 Create a request from a recipe search result or use **New request**. Paste an item link, Shift-click an item
 while the field is focused when supported by the game, or type the item name. Set the quantity and optionally add
-a comment, priority or expiry from 1 to 365 days. An empty expiry has no deadline.
+a comment, priority or expiry from 1 to 7 days. An empty expiry has no deadline.
 
 A compatible new request alerts characters with a matching scanned recipe. Use **Only craftable by me** to show
 requests that your character can craft. Open **Filters** to search with a single field for a name, recipe or item link.
@@ -614,7 +614,8 @@ The requester can also return a proposed delivery for correction.
 Open **Classification** for the cumulative character ranking. Completed, cancelled, and expired requests remain visible
 for one hour, then their operational records are removed. A compact score record preserves the ranking. Each completed
 request contributes item level times the full quantity once. A loaded item with no usable level counts as level 5. Both
-players see the proposed points before they confirm. The classification uses the same five position categories as PvP
+players see the proposed points before they confirm. A request with no progress for seven days is cancelled
+automatically, and an explicit expiry cannot exceed seven days. The classification uses the same five position categories as PvP
 (1st, 2nd, 3rd, 4th-6th and 7th-10th), with a personal position and points summary. Requests and confirmations are
 saved across logouts and reloads.
 

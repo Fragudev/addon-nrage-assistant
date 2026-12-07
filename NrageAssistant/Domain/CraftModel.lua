@@ -14,6 +14,8 @@ Model.MAX_QUANTITY = 1000
 Model.MAX_PAGE = 12
 Model.FINAL_RETENTION_SECONDS = 3600
 Model.RANKING_MAX = 5000
+Model.INACTIVITY_SECONDS = 7 * 86400
+Model.MAX_EXPIRY_SECONDS = Model.INACTIVITY_SECONDS
 
 function Model.Item(value)
   if type(value) ~= "table" or not V.Int(value.id, 1, ns.Constants.RECIPE_ID_MAX) then
@@ -70,7 +72,14 @@ function Model.Request(value)
       and (item or value.recipe or value.name)
       and (value.note == nil or V.Text(value.note, 240))
       and (value.priority == nil or priorities[value.priority])
-      and (value.expiresAt == nil or V.Int(value.expiresAt, value.createdAt + 1, Model.MAX_TIME))
+      and (
+        value.expiresAt == nil
+        or V.Int(
+          value.expiresAt,
+          value.createdAt + 1,
+          math.min(Model.MAX_TIME, value.createdAt + Model.MAX_EXPIRY_SECONDS)
+        )
+      )
     )
   then
     return nil

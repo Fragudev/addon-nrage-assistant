@@ -159,6 +159,30 @@ describe("Guild crafting", function()
     assert.is_false(deliver(restored, crafter[1], "Ann"))
   end)
 
+  it("cancels an active request after seven days without a revision", function()
+    assert.is_true(owner:Create({ name = "Stale potion", prof = 171, qty = 1 }))
+    clock.now = 1000 + Model.INACTIVITY_SECONDS
+    assert.is_true(owner:CancelInactive())
+    assert.are.equal("cancelled", owner:Get("Owner", id).state)
+    assert.is_false(owner:Update(id, "confirm", 2))
+    assert.is_true(deliver(ann, buyer[2], "Owner"))
+    assert.are.equal("cancelled", ann:Get("Owner", id).state)
+  end)
+
+  it("rejects an explicit expiry beyond seven days", function()
+    assert.is_nil(Model.Request({
+      id = id,
+      owner = "Owner",
+      rev = 1,
+      createdAt = 1000,
+      updatedAt = 1000,
+      state = "requested",
+      name = "Too late potion",
+      qty = 1,
+      expiresAt = 1000 + Model.MAX_EXPIRY_SECONDS + 1,
+    }))
+  end)
+
   it("rejects malformed, unauthorized and untrusted relay data while accepting an old hello", function()
     assert.is_nil(Protocol.Validate(Protocol.Build("CRAFT_REQUEST", { qty = -2 }, "wire")))
     assert.is_nil(Protocol.Validate(Protocol.Build("CRAFT_SYNC_DATA", { rows = { {} } }, "wire")))

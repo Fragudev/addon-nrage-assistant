@@ -222,8 +222,8 @@ local function drawForm(page, index)
       local output = recipe and ns.Platform.ParseCraftItemLink(recipe.link)
       local delay = days:GetText()
       local duration = tonumber(delay)
-      if delay ~= "" and not ns.Validate.Int(duration, 1, 365) then
-        return UI.Notify("error", L("Enter an expiry from 1 to 365 days, or leave it blank."))
+      if delay ~= "" and not ns.Validate.Int(duration, 1, 7) then
+        return UI.Notify("error", L("Enter an expiry from 1 to 7 days, or leave it blank."))
       end
       local comment = (entry.note or ""):gsub("%s+", " "):match("^%s*(.-)%s*$")
       local ok = ns.comm.craftService:Create({
