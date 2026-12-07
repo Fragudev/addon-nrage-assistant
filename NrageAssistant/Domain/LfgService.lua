@@ -15,9 +15,10 @@ local _, ns = ...
 --   Authority comes from the sender, never from the payload: an application is only heard by the owner of the post
 --     it names, and an `accept` or a `decline` only counts from the owner of that `pid` on the local board and when
 --     `to` is this client.
---   A `/reload` loses the post and the application; the time to live clears them on the other clients.
+--   The leader can resume an own post after a UI reload. The board and the player's own application live in memory.
 --
 -- deps = { now = function() -> seconds (monotonic), schedule = function(delay, fn),
+--          saved = character's local recovery table and serverTime = wall clock in seconds (optional),
 --          send = { post = function(payload) -> ok, reason, apply = function(payload) -> ok, reason }
 --            (live only: they refuse during the lockdown),
 --          isLocked = function() -> boolean, ownName = function() -> string, newId = function() -> pid,
@@ -42,6 +43,10 @@ function LfgService.New(deps)
 end
 
 local function changed(self)
+  local saved = self.deps.saved
+  if saved and self.post then
+    saved.post, saved.clock, saved.at = self.post, self.deps.now(), self.deps.serverTime()
+  end
   if self.deps.onChange then
     pcall(self.deps.onChange)
   end
@@ -131,6 +136,9 @@ local function closePost(self, outcome, strict)
     return false, why or "error"
   end
   self.post = nil
+  if self.deps.saved then
+    self.deps.saved.post = nil
+  end
   if not strict then
     self.closed = { title = post.fields.title, outcome = outcome }
   end
@@ -142,6 +150,14 @@ end
 local function members(self)
   local size = groupSize(self)
   return math.max(1, size or 1)
+end
+
+local function expirePostAfter(self, post, delay)
+  after(self, delay, function()
+    if self.post == post then
+      closePost(self, "expired", false)
+    end
+  end)
 end
 
 -- The key of a joined member's role: the name without a realm, so the party (UnitName) and the applicant (the sender)
@@ -254,11 +270,7 @@ function LfgService:Post(fields)
   if self.deps.onOwnPost then
     pcall(self.deps.onOwnPost, post)
   end
-  after(self, ns.Constants.LFG_POST_MAX_AGE, function()
-    if self.post == post then
-      closePost(self, "expired", false)
-    end
-  end)
+  expirePostAfter(self, post, ns.Constants.LFG_POST_MAX_AGE)
   changed(self)
   return true
 end
@@ -273,7 +285,7 @@ function LfgService:Update(fields)
     return false, "locked"
   end
   local merged = merge(post.fields, type(fields) == "table" and fields or {})
-  if merged.kind ~= "raid" then
+  if merged.kind ~= "raid" and not ns.Constants.LFG_PVP_SIZES[merged.kind] then
     merged.size = nil
   end
   merged.members = members(self)
@@ -359,6 +371,18 @@ end
 -- leaves the row as it was and tells the applicant nothing. Only after the game accepted does the row become
 -- "invited" and `accept` go out; if that send fails the invite still stands, and the applicant, who saw the game
 -- prompt, waits out their own timeout.
+local function expireInviteAfter(self, post, row, delay)
+  self.tokens = self.tokens + 1
+  local token = self.tokens
+  row.token = token
+  after(self, delay, function()
+    if self.post == post and findRow(post, row.name) == row and row.token == token and row.state == "invited" then
+      row.state, row.deadline = "retry", nil
+      changed(self)
+    end
+  end)
+end
+
 function LfgService:Invite(applicant)
   local post = self.post
   if not post then
@@ -388,18 +412,9 @@ function LfgService:Invite(applicant)
     return false, reason or "error"
   end
   transmit(self, "apply", ns.LfgModel.AcceptPayload(post.pid, row.name))
-  self.tokens = self.tokens + 1
-  local token = self.tokens
-  row.state, row.token = "invited", token
+  row.state = "invited"
   row.deadline = self.deps.now() + ns.Constants.LFG_INVITE_TIMEOUT
-  after(self, ns.Constants.LFG_INVITE_TIMEOUT, function()
-    if self.post == post and post.applicants[ns.Validate.NameKey(row.name)] == row and row.token == token then
-      if row.state == "invited" then
-        row.state, row.deadline = "retry", nil
-        changed(self)
-      end
-    end
-  end)
+  expireInviteAfter(self, post, row, ns.Constants.LFG_INVITE_TIMEOUT)
   changed(self)
   return true
 end
@@ -737,6 +752,54 @@ local function syncPost(self)
   -- Best effort: a lockdown leaves the new `rev` to the next Republish.
   publish(self, post)
   changed(self)
+end
+
+-- Only a UI reload consumes this snapshot. Convert its monotonic times using the elapsed server time.
+function LfgService:Restore(isReload)
+  local saved = self.deps.saved
+  local post = saved and saved.post
+  if not post or self.post then
+    return
+  end
+  if not isReload then
+    saved.post = nil
+    return
+  end
+  if groupSize(self) == nil then
+    return
+  end
+  saved.post = nil
+  local now = self.deps.now()
+  local elapsed = math.max(0, self.deps.serverTime() - saved.at)
+  local shift = now - saved.clock - elapsed
+  post.createdAt = math.min(now, post.createdAt + shift)
+  self.post = post
+  local rev = post.rev
+  if now - post.createdAt >= ns.Constants.LFG_POST_MAX_AGE then
+    closePost(self, "expired", false)
+    return
+  end
+  for key, row in pairs(post.applicants) do
+    row.at = math.min(now, row.at + shift)
+    if row.state == "pending" and now - row.at >= ns.Constants.LFG_APPLY_TIMEOUT then
+      post.applicants[key] = nil
+    elseif row.state == "invited" then
+      row.deadline = row.deadline + shift
+      if row.deadline <= now then
+        row.state, row.deadline = "retry", nil
+      else
+        expireInviteAfter(self, post, row, row.deadline - now)
+      end
+    end
+  end
+  syncPost(self)
+  if self.post == post then
+    expirePostAfter(self, post, ns.Constants.LFG_POST_MAX_AGE - (now - post.createdAt))
+    if post.rev == rev then
+      publish(self, post)
+      changed(self)
+    end
+  end
 end
 
 local function syncApplication(self)

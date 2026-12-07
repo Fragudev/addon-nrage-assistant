@@ -266,7 +266,7 @@ describe("LfgModel raids", function()
       assert.is_true(needs.tank >= 1 and needs.heal >= 1)
     end
     local party = Model.DefaultNeeds(5, 1)
-    assert.are.same({ tank = 1, heal = 1, dps = 1 }, party)
+    assert.are.same({ tank = 1, heal = 1, dps = 2 }, party)
     local fitted = Model.DefaultNeeds(10, 8)
     assert.are.equal(2, fitted.tank + fitted.heal + fitted.dps)
   end)

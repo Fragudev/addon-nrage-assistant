@@ -435,6 +435,8 @@ ns.Constants = {
   LFG_TITLE_MAX = 60,
   LFG_NOTE_MAX = 100,
   LFG_KINDS = { dungeon = true, quest = true, other = true, raid = true },
+  -- BattlemasterList (Forever 1.60.1.71309): MaxGroupSize for queueing each battleground.
+  LFG_PVP_SIZES = { pvp_world = 40, pvp_wsg = 10, pvp_ab = 15, pvp_av = 5, pvp_di = 15 },
   LFG_ROLES = { tank = true, heal = true, dps = true },
   LFG_OUTCOMES = { full = true, cancelled = true, expired = true },
   LFG_REPUBLISH_SECONDS = 120,

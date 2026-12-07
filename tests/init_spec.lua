@@ -310,6 +310,18 @@ describe("Init", function()
       assert.are.equal(1, calls)
     end)
 
+    it("passes the UI reload flag from the first world entry to Groups", function()
+      start()
+      local resumed = {}
+      env.ns.lfgService.Restore = function(_, isReload)
+        resumed[#resumed + 1] = isReload
+      end
+      local frame = lfgFrame()
+      frame.OnEvent(frame, "PLAYER_ENTERING_WORLD", false, true)
+      frame.OnEvent(frame, "PLAYER_ENTERING_WORLD", false, false)
+      assert.are.same({ true, true }, resumed)
+    end)
+
     it("republishes and sweeps only while the addon is active", function()
       start()
       local republish, sweep = 0, 0
