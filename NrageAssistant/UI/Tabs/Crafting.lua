@@ -107,7 +107,7 @@ local function drawForm(page, index)
     end)
   end
   showPreview()
-  local object = Kit.Field(objectRow, { label = L("Item to be confirmed"), layout = { weight = 1 } })
+  local object = Kit.Field(objectRow, { label = L("Item"), layout = { weight = 1 } })
   if entry.recipe then
     Kit.Label(object, { text = entry.name })
   else
@@ -578,7 +578,7 @@ local function drawBoard(page, service, index)
       { text = L("%s · ×%d · %s"):format(labels[row.state], request.qty, request.owner), color = colors[row.state] }
     )
     if not request.item and not request.recipe and not request.delivery then
-      Kit.Label(card, { text = L("Item to be confirmed"), color = "muted" })
+      Kit.Label(card, { text = L("Item"), color = "muted" })
     end
     if request.crafter then
       Kit.Label(card, { text = L("Crafter: %s"):format(request.crafter) })

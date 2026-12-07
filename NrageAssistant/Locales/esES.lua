@@ -1575,7 +1575,6 @@ ns.Locale.Register("es", {
   ["Page %d of %d"] = "Página %d de %d",
   ["Next requests"] = "Solicitudes siguientes",
   ["%s · ×%d · %s"] = "%s · ×%d · %s",
-  ["Item to be confirmed"] = "Objeto por confirmar",
   ["Crafter: %s"] = "Fabricante: %s",
   ["Hide request details"] = "Ocultar detalles",
   ["Show request details"] = "Mostrar detalles",
