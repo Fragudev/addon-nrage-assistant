@@ -4,13 +4,14 @@ local UI, Kit, L = ns.UI, ns.Kit, ns.L
 local Model = ns.CraftModel
 local Crafting = {}
 local view, selected, draft = "recipes", nil, nil
-local filters = { prof = false, state = false, text = "", owner = "", compatible = false }
+local filters = { prof = false, state = false, text = "", query = "", owner = "", compatible = false }
+local rankingSort = { key = "points", descending = true }
 
 local function statuses()
   return {
     requested = L("Requested"),
     assigned = L("Assigned"),
-    attended = L("Fulfilled"),
+    attended = L("Completed"),
     cancelled = L("Cancelled"),
     expired = L("Expired"),
   }
@@ -55,7 +56,7 @@ end
 
 function Crafting.FromRecipe(recipe)
   draft = { recipe = recipe.recipeId, prof = recipe.professionId, name = recipe.name, qty = "1" }
-  view = "requests"
+  view = "form"
   UI.Redraw()
 end
 
@@ -75,20 +76,27 @@ local function linkedEdit(parent, text, onChange)
   local field = edit(parent, text, L("Shift-click or paste an item link"), onChange)
   if field.opts then
     field.opts.onItemLink = function(link)
-      onChange(link)
       field:SetText(link)
+      onChange(link)
     end
   end
   return field
 end
 
 local function drawForm(page, index)
-  local card = Kit.Card(page, { title = L("New crafting request"), gap = 8 })
+  local head = Kit.Row(page, { gap = 12, align = "center" })
+  Kit.PageHeader(head, { title = L("New crafting request"), layout = { weight = 1 } })
+  button(head, L("Back to requests"), function()
+    draft, view = nil, "requests"
+    UI.Redraw()
+  end)
+  local card = Kit.Card(page, { gap = 8 })
   local entry = draft
   local field
   if entry.recipe then
     Kit.Label(card, { text = entry.name })
   else
+    Kit.Label(card, { text = L("Item to be confirmed") })
     field = linkedEdit(card, entry.target, function(text)
       entry.target = text
     end)
@@ -140,12 +148,12 @@ local function drawForm(page, index)
       priority = entry.priority,
     })
     if ok then
-      draft = nil
+      draft, view = nil, "requests"
     end
     result(ok)
   end)
   button(bar, L("Cancel"), function()
-    draft = nil
+    draft, view = nil, "requests"
     UI.Redraw()
   end)
 end
@@ -293,11 +301,18 @@ local function requestRows(service, own)
     if
       (not filters.prof or filters.prof == request.prof)
       and (not filters.state or filters.state == state)
-      and matches(request.owner, filters.owner)
+      and matches(request.owner, filters.ownerQuery or "")
       and (not filters.compatible or service:Compatible(request, own))
     then
       local title, icon, link = Crafting.Title(request)
-      if matches(title, filters.text) then
+      local item = request.delivery and request.delivery.item or request.item
+      if
+        (filters.query == "" or matches(title, filters.query) or matches(request.name or "", filters.query))
+        and (
+          not filters.item
+          or (item and item.id == filters.item.id and (Model.Matches(filters.item, item) or not item.variant))
+        )
+      then
         rows[#rows + 1] = { key = key, request = request, state = state, title = title, icon = icon, link = link }
       end
     end
@@ -317,13 +332,18 @@ local function requestRows(service, own)
 end
 
 local function drawBoard(page, service, index)
-  button(page, L("New crafting request"), function()
-    draft = { qty = "1" }
-    UI.Redraw()
-  end)
-  if draft then
-    drawForm(page, index)
-  end
+  local head = Kit.Row(page, { gap = 12, align = "center" })
+  Kit.PageHeader(head, { title = L("Crafting requests"), layout = { weight = 1 } })
+  Kit.Button(head, {
+    text = L("New request"),
+    variant = "primary",
+    layout = { width = "auto" },
+    onClick = function()
+      draft = { qty = "1" }
+      view = "form"
+      UI.Redraw()
+    end,
+  })
   local labels = statuses()
   local choices = { { value = false, text = L("All states") } }
   for _, state in ipairs({ "requested", "assigned", "attended", "cancelled", "expired" }) do
@@ -341,6 +361,7 @@ local function drawBoard(page, service, index)
     layout = { weight = 1 },
     onChange = function(value)
       filters.prof = value
+      filters.page = 1
       UI.Redraw()
     end,
   })
@@ -350,37 +371,83 @@ local function drawBoard(page, service, index)
     layout = { weight = 1 },
     onChange = function(value)
       filters.state = value
+      filters.page = 1
       UI.Redraw()
     end,
   })
   local search = Kit.Row(page, { gap = 8 })
   Kit.EditBox(search, {
     text = filters.text,
-    placeholder = L("Filter by item or recipe"),
+    placeholder = L("Search by name or recipe"),
     layout = { weight = 1 },
-    onCommit = function(text)
+    onChange = function(text, userInput)
+      if userInput then
+        filters.text = text
+      end
+    end,
+    onEnter = function(text)
       filters.text = text
+      filters.query = text
+      filters.ownerQuery = filters.owner
+      filters.page = 1
       UI.Redraw()
     end,
   })
+  button(search, L("Search"), function()
+    filters.query = filters.text
+    filters.ownerQuery = filters.owner
+    filters.page = 1
+    UI.Redraw()
+  end)
   Kit.EditBox(search, {
     text = filters.owner,
     placeholder = L("Filter by requester"),
     layout = { weight = 1 },
-    onCommit = function(text)
+    onChange = function(text, userInput)
+      if userInput then
+        filters.owner = text
+      end
+    end,
+    onEnter = function(text)
       filters.owner = text
+      filters.ownerQuery = text
+      filters.query = filters.text
+      filters.page = 1
       UI.Redraw()
     end,
   })
+  local itemFilter = Kit.Row(page, { gap = 8, align = "center" })
+  linkedEdit(itemFilter, filters.itemLink, function(text)
+    filters.itemLink = text
+    local item = ns.Platform.ParseCraftItemLink(text)
+    if item or text == "" then
+      filters.item = item
+      filters.page = 1
+      UI.Redraw()
+    end
+  end)
+  if filters.item then
+    local name, icon, link = Crafting.Title({ item = filters.item })
+    Kit.ItemLabel(itemFilter, { text = name, icon = icon, link = link, size = 22 })
+    button(itemFilter, L("Clear item filter"), function()
+      filters.item, filters.itemLink = nil, nil
+      UI.Redraw()
+    end)
+  end
   Kit.Chip(page, {
-    text = L("Compatible only"),
+    text = L("Only craftable by me"),
     fixed = true,
     active = filters.compatible,
     onToggle = function(value)
       filters.compatible = value
+      filters.page = 1
       UI.Redraw()
     end,
   })
+  button(page, L("Clear filters"), function()
+    filters = { prof = false, state = false, text = "", query = "", owner = "", compatible = false }
+    UI.Redraw()
+  end)
   local own = service.own()
   local rows = requestRows(service, own)
   local pages = math.max(1, math.ceil(#rows / 20))
@@ -427,8 +494,16 @@ local function drawBoard(page, service, index)
       UI.Redraw()
     end)
   end
+  Kit.Label(page, {
+    text = L("Showing %d of %d requests"):format(
+      math.min(20, math.max(0, #rows - (pageNumber - 1) * 20)),
+      ns.SyncRules.CountKeys(service.data.requests)
+    ),
+    style = "small",
+    color = "muted",
+  })
   if #rows == 0 then
-    Kit.Label(page, { text = L("No crafting requests match these filters.") })
+    Kit.EmptyState(page, { icon = "search", title = L("No crafting requests match these filters.") })
   end
 end
 
@@ -436,6 +511,11 @@ function Crafting.DrawNavigation(page, index)
   local service = ns.comm and ns.comm.craftService
   if not service then
     return false
+  end
+  Model.Purge(service.data, service.now())
+  if view == "form" then
+    drawForm(page, index)
+    return true
   end
   local nav = Kit.Row(page, { gap = 8 })
   local function switch(text, target)
@@ -446,20 +526,55 @@ function Crafting.DrawNavigation(page, index)
   end
   switch(L("Recipes"), "recipes")
   switch(L("Crafting requests"), "requests")
-  switch(L("Artisans"), "ranking")
+  switch(L("Classification"), "ranking")
   if view == "requests" then
     drawBoard(page, service, index)
   elseif view == "ranking" then
-    local rows = Model.Ranking(service.data.requests, service.data.actions)
-    if #rows == 0 then
-      Kit.Label(page, { text = L("No completed crafting requests yet.") })
-    end
+    local rows = Model.Ranking(service.data.requests, service.data.actions, service.data.ranking)
     for position, row in ipairs(rows) do
-      Kit.Label(
-        page,
-        { text = L("%d. %s · %d points · %d completed requests"):format(position, row.player, row.points, row.count) }
-      )
+      row.position = position
     end
+    local keys = { name = "player", points = "points", count = "count", last = "lastAt" }
+    table.sort(rows, function(a, b)
+      local key = keys[rankingSort.key] or "points"
+      if a[key] == b[key] then
+        return a.position < b.position
+      end
+      if rankingSort.descending then
+        return a[key] > b[key]
+      end
+      return a[key] < b[key]
+    end)
+    local tableRows = {}
+    for _, row in ipairs(rows) do
+      tableRows[#tableRows + 1] = {
+        highlight = row.player == service.own(),
+        cells = {
+          position = { text = tostring(row.position), color = ns.Kit.Theme.PositionToken(row.position) },
+          name = { text = row.player, color = row.player == service.own() and "info" or nil },
+          points = { text = tostring(row.points), style = "smallMedium" },
+          count = tostring(row.count),
+          last = row.lastAt and ns.Platform.FormatDate(row.lastAt) or "-",
+        },
+      }
+    end
+    Kit.Table(page, {
+      columns = {
+        { key = "position", title = L("Position"), width = 36, align = "RIGHT", fit = true },
+        { key = "name", title = L("Character"), weight = 2, sortable = true },
+        { key = "points", title = L("Points"), width = 72, align = "RIGHT", fit = true, sortable = true },
+        { key = "count", title = L("Completed requests"), width = 100, align = "RIGHT", fit = true, sortable = true },
+        { key = "last", title = L("Last request"), weight = 1, fit = true, sortable = true },
+      },
+      fit = true,
+      rows = tableRows,
+      emptyText = L("No points yet."),
+      sort = rankingSort,
+      onSort = function(key)
+        rankingSort = ns.ViewModel.NextSort(rankingSort, key, { points = true, count = true, last = true })
+        UI.Redraw()
+      end,
+    })
   end
   return view ~= "recipes"
 end

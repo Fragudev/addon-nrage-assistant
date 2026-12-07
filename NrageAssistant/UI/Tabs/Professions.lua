@@ -158,7 +158,7 @@ local function drawResults(region, index)
     askDropdown(row, recipe)
     if ns.comm and ns.comm.craftService then
       Kit.Button(row, {
-        text = L("Request crafting"),
+        text = L("New request"),
         layout = { width = "auto" },
         onClick = function()
           ns.CraftingUI.FromRecipe(recipe)

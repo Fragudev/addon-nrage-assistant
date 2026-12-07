@@ -593,20 +593,23 @@ itself; nothing is shared until you claim.
 
 ## Professions
 
-Open **Crafting requests** in Professions to filter by profession, item or recipe, state, requester, or compatibility.
-Create a request from a recipe search result or use **New crafting request**. Paste an item link, Shift-click an item
+Open **Crafting requests** in Professions to filter by profession, object, recipe, state, requester, or compatibility.
+Create a request from a recipe search result or use **New request**. Paste an item link, Shift-click an item
 while the field is focused when supported by the game, or type the item name. Set the quantity and optionally add
 a comment, priority or expiry from 1 to 365 days. An empty expiry has no deadline.
 
-A compatible new request alerts characters with a matching scanned recipe. Other members can reply by whisper and
+A compatible new request alerts characters with a matching scanned recipe. Use **Only craftable by me** to show
+requests that your character can craft. Search by name or recipe with **Search** or Enter. Profession, state, and linked
+item filters apply as soon as they change. **Clear filters** resets the search. Other members can reply by whisper and
 offer to craft. The requester chooses one crafter. Once the full quantity is delivered, the crafter reviews and
 confirms the exact item and the requester confirms receipt. For a request by name, the crafter links the item at
 delivery. A different item requires a new request. An active assignment can be cancelled or returned to the board.
 The requester can also return a proposed delivery for correction.
 
-Open **Artisans** for the cumulative character ranking. Each completed request contributes item level times the
-full quantity once. A loaded item with no usable level counts as level 5. Both players see the proposed points
-before they confirm. Requests and confirmations are saved across logouts and reloads.
+Open **Classification** for the cumulative character ranking. Completed, cancelled, and expired requests remain visible
+for one hour, then their operational records are removed. A compact score record preserves the ranking. Each completed
+request contributes item level times the full quantity once. A loaded item with no usable level counts as level 5. Both
+players see the proposed points before they confirm. Requests and confirmations are saved across logouts and reloads.
 
 
 The **Professions** tab (Guild group) answers "who can craft this?". Type part of a recipe name in the search box,

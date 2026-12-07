@@ -149,8 +149,8 @@ The addon is published on CurseForge, but it only works for Nrage:
 
 ### Guild tools
 
-- **Professions:** find a crafter, post a guild crafting request by recipe, item link or name, and confirm completed
-  deliveries. The Artisans ranking counts points from orders approved by both players.
+- **Professions:** find a crafter, publish guild crafting requests, and confirm completed deliveries. The Classification
+  ranks points from orders approved by both players.
 - **Blacklist:** a guild-wide list of players to be warned about.
 - **Guild map:** guildmates who share their position, on the minimap and the world map, each as a class icon inside a
   diamond. The **Guild** button on the world map shows or hides them.
