@@ -601,6 +601,8 @@ a comment, priority or expiry from 1 to 365 days. An empty expiry has no deadlin
 A compatible new request alerts characters with a matching scanned recipe. Use **Only craftable by me** to show
 requests that your character can craft. Open **Filters** to search with a single field for a name, recipe or item link.
 **Assigned to me** and **Requested by me** are quick filters. Enabling both shows requests in either category.
+**Show request details** always shows the profession, creation date, priority and expiry, including unset values.
+Open requests with no offers show a message while they wait for a crafter.
 Use **Search** or Enter for text. Profession, state, and linked item filters apply as soon as they change.
 **Clear filters** resets the search. Other members can reply by whisper and
 offer to craft. The requester chooses one crafter. Once the full quantity is delivered, the crafter reviews and

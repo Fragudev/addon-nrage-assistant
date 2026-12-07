@@ -249,16 +249,25 @@ end
 
 local function drawDetails(parent, service, request, own)
   local state = Model.State(request, service.now())
+  Kit.KeyValue(parent, {
+    label = L("Profession"),
+    value = ns.Professions.NameForId(request.prof, L("unknown")),
+  })
+  Kit.KeyValue(parent, {
+    label = L("Created on"),
+    value = ns.Platform.FormatDate(request.createdAt),
+  })
+  for _, priority in ipairs(priorities()) do
+    if priority.value == (request.priority or false) then
+      Kit.KeyValue(parent, { label = L("Priority"), value = priority.text })
+    end
+  end
+  Kit.KeyValue(parent, {
+    label = L("Expiry"),
+    value = request.expiresAt and ns.Platform.FormatDate(request.expiresAt) or L("No expiry"),
+  })
   if request.note then
     Kit.Label(parent, { text = request.note })
-  end
-  if request.expiresAt then
-    Kit.Label(parent, { text = L("Expiry: %s"):format(ns.Platform.FormatDate(request.expiresAt)) })
-  end
-  for _, priority in ipairs(priorities()) do
-    if priority.value == request.priority then
-      Kit.Label(parent, { text = priority.text })
-    end
   end
   if request.delivery then
     showDelivery(parent, request.delivery)
@@ -283,11 +292,17 @@ local function drawDetails(parent, service, request, own)
       end)
     end
   end
-  if state == "requested" and own == request.owner then
-    for _, crafter in ipairs(service:Offers(request)) do
-      button(parent, L("Assign to %s"):format(crafter), function()
-        result(service:Update(request.id, "assign", request.rev, crafter))
-      end)
+  if state == "requested" then
+    local offers = service:Offers(request)
+    if #offers == 0 then
+      Kit.Label(parent, { text = L("No crafting offers yet."), color = "muted" })
+    end
+    if own == request.owner then
+      for _, crafter in ipairs(offers) do
+        button(parent, L("Assign to %s"):format(crafter), function()
+          result(service:Update(request.id, "assign", request.rev, crafter))
+        end)
+      end
     end
   elseif state == "assigned" then
     local proposal = service.data.actions[Model.ActionKey({
