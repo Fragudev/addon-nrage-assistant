@@ -427,8 +427,10 @@ local function drawBoard(page, service, index)
     filtersOpen = not filtersOpen
     UI.Redraw()
   end)
-  Kit.Label(controls, { text = L("Only craftable by me"), layout = { weight = 1 } })
-  Kit.Switch(controls, {
+  Kit.Label(controls, { text = "", layout = { weight = 1 } })
+  local craftable = Kit.Row(controls, { gap = 8, align = "center", layout = { width = "auto" } })
+  Kit.Label(craftable, { text = L("Only craftable by me"), layout = { width = "auto" } })
+  Kit.Switch(craftable, {
     label = "",
     checked = filters.compatible,
     layout = { width = 40 },
@@ -604,16 +606,18 @@ function Crafting.DrawNavigation(page, index)
     drawForm(page, index)
     return true
   end
-  local nav = Kit.Row(page, { gap = 8 })
-  local function switch(text, target)
-    button(nav, text, function()
-      view = target
+  Kit.TabStrip(page, {
+    tabs = {
+      { value = "recipes", text = L("Recipes") },
+      { value = "requests", text = L("Crafting requests") },
+      { value = "ranking", text = L("Classification") },
+    },
+    value = view,
+    onSelect = function(value)
+      view = value
       UI.Redraw()
-    end)
-  end
-  switch(L("Recipes"), "recipes")
-  switch(L("Crafting requests"), "requests")
-  switch(L("Classification"), "ranking")
+    end,
+  })
   if view == "requests" then
     drawBoard(page, service, index)
   elseif view == "ranking" then
