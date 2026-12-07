@@ -8,6 +8,10 @@ local filters = { prof = false, state = false, text = "", query = "", owner = ""
 local rankingSort = { key = "points", descending = true }
 local filtersOpen = false
 
+function Crafting.IsFormOpen()
+  return view == "form"
+end
+
 local function statuses()
   return {
     requested = L("Requested"),
@@ -86,40 +90,47 @@ end
 
 local function drawForm(page, index)
   Kit.PageHeader(page, { title = L("New crafting request") })
-  local card = Kit.Card(page, { gap = 14 })
+  local card = Kit.Card(page, { gap = 10 })
   local entry = draft
   local field
-  local preview = Kit.Stack(card, { gap = 8 })
+  local objectRow = Kit.Row(card, { gap = 12, align = "center", height = 52 })
+  local preview = Kit.Stack(objectRow, { gap = 0, layout = { width = 40 } })
   local function showPreview()
     UI.Refill(preview, function(target)
       local item = ns.Platform.ParseCraftItemLink(entry.target)
       if item or entry.recipe then
         local name, icon, link = Crafting.Title({ item = item, recipe = entry.recipe, name = entry.name })
-        Kit.ItemLabel(target, { text = name, icon = icon, link = link, size = 32 })
+        Kit.ItemLabel(target, { text = "", icon = icon, link = link, size = 32, tooltip = name })
+      else
+        Kit.Picture(target, { size = 32 })
       end
     end)
   end
   showPreview()
+  local object = Kit.Field(objectRow, { label = L("Item to be confirmed"), layout = { weight = 1 } })
   if entry.recipe then
-    Kit.Label(card, { text = ns.Professions.NameForId(entry.prof, tostring(entry.prof)), color = "muted" })
+    Kit.Label(object, { text = entry.name })
   else
-    local object = Kit.Field(card, { label = L("Item to be confirmed") })
     field = linkedEdit(object, entry.target, function(text)
       entry.target = text
       showPreview()
       UI.Relayout()
     end)
-    Kit.Label(card, { text = L("You can also type an item name."), color = "muted" })
+  end
+  local selection = Kit.Row(card, { gap = 16, align = "top" })
+  local profession = Kit.Field(selection, { label = L("Profession"), layout = { weight = 1 } })
+  if entry.recipe then
+    Kit.Label(profession, { text = ns.Professions.NameForId(entry.prof, tostring(entry.prof)), color = "muted" })
+  else
     local names = {}
-    for _, profession in ipairs(ns.Professions.ENTRIES) do
-      names[profession.id] = profession.en
+    for _, professionEntry in ipairs(ns.Professions.ENTRIES) do
+      names[professionEntry.id] = professionEntry.en
     end
     for id, name in pairs(index.professions) do
       names[id] = name
     end
     local professions = ns.ViewModel.ProfessionChoices({ professions = names })
     table.remove(professions, 1)
-    local profession = Kit.Field(card, { label = L("Profession") })
     Kit.Dropdown(profession, {
       value = entry.prof or false,
       placeholder = L("Specify the profession"),
@@ -129,6 +140,14 @@ local function drawForm(page, index)
       end,
     })
   end
+  local priority = Kit.Field(selection, { label = L("Priority"), layout = { weight = 1 } })
+  Kit.Dropdown(priority, {
+    value = entry.priority or false,
+    items = priorities(),
+    onChange = function(value)
+      entry.priority = value or nil
+    end,
+  })
   local numbers = Kit.Row(card, { gap = 20, align = "top" })
   local function numberField(label, key, low, high, initial)
     local group = Kit.Field(numbers, { label = label, layout = { width = 190 } })
@@ -167,18 +186,10 @@ local function drawForm(page, index)
   local qty = numberField(L("Quantity"), "qty", 1, 1000, 1)
   local days = numberField(L("Expiry in days"), "days", 1, 365, 0)
   Kit.Label(card, { text = L("Leave expiry blank for no deadline."), color = "muted", style = "small" })
-  local priority = Kit.Field(card, { label = L("Priority") })
-  Kit.Dropdown(priority, {
-    value = entry.priority or false,
-    items = priorities(),
-    onChange = function(value)
-      entry.priority = value or nil
-    end,
-  })
   local comments = Kit.Field(card, { label = L("Optional comment") })
   Kit.TextArea(comments, {
     text = entry.note or "",
-    height = 100,
+    height = 84,
     onChange = function(text)
       entry.note = text
     end,
@@ -416,10 +427,11 @@ local function drawBoard(page, service, index)
     filtersOpen = not filtersOpen
     UI.Redraw()
   end)
+  Kit.Label(controls, { text = L("Only craftable by me"), layout = { weight = 1 } })
   Kit.Switch(controls, {
-    label = L("Only craftable by me"),
+    label = "",
     checked = filters.compatible,
-    layout = { weight = 1 },
+    layout = { width = 40 },
     onChange = function(value)
       filters.compatible, filters.page = value, 1
       UI.Redraw()
@@ -609,6 +621,33 @@ function Crafting.DrawNavigation(page, index)
     for position, row in ipairs(rows) do
       row.position = position
     end
+    local own
+    for _, row in ipairs(rows) do
+      if row.player == service.own() then
+        own = row
+      end
+    end
+    local summary = Kit.Card(page, { title = L("Classification"), gap = 12 })
+    Kit.StatGrid(summary, {
+      columns = 3,
+      stats = {
+        { caption = L("Your position"), value = own and tostring(own.position) or "-" },
+        { caption = L("Your points"), value = tostring(own and own.points or 0) },
+        { caption = L("Completed requests"), value = tostring(own and own.count or 0) },
+      },
+    })
+    local leaders = Kit.Card(page, { title = L("Leading crafters"), gap = 8 })
+    local podium = {}
+    for position = 1, 3 do
+      local leader = rows[position]
+      podium[#podium + 1] = {
+        title = L("Position %d"):format(position),
+        titleColor = Kit.Theme.PositionToken(position),
+        value = leader and L("%s · %d points"):format(leader.player, leader.points) or "-",
+        valueColor = "text",
+      }
+    end
+    Kit.List(leaders, { rows = podium })
     local keys = { name = "player", points = "points", count = "count", last = "lastAt" }
     table.sort(rows, function(a, b)
       local key = keys[rankingSort.key] or "points"

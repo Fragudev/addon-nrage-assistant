@@ -180,11 +180,15 @@ end
 -- The tab
 
 UI.Register("professions", function(page)
+  local index = currentIndex()
+  if ns.CraftingUI.IsFormOpen() then
+    ns.CraftingUI.DrawNavigation(page, index)
+    return
+  end
   Kit.PageHeader(page, {
     title = L("Professions"),
     description = L("Who in the guild can craft a recipe. Members share their recipes by themselves."),
   })
-  local index = currentIndex()
   if ns.CraftingUI.DrawNavigation(page, index) then
     return
   end
