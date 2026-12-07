@@ -6,6 +6,7 @@ local Crafting = {}
 local view, selected, draft = "recipes", nil, nil
 local filters = { prof = false, state = false, text = "", query = "", owner = "", compatible = false }
 local rankingSort = { key = "points", descending = true }
+local filtersOpen = false
 
 local function statuses()
   return {
@@ -84,78 +85,144 @@ local function linkedEdit(parent, text, onChange)
 end
 
 local function drawForm(page, index)
-  local head = Kit.Row(page, { gap = 12, align = "center" })
-  Kit.PageHeader(head, { title = L("New crafting request"), layout = { weight = 1 } })
-  button(head, L("Back to requests"), function()
-    draft, view = nil, "requests"
-    UI.Redraw()
-  end)
-  local card = Kit.Card(page, { gap = 8 })
+  Kit.PageHeader(page, { title = L("New crafting request") })
+  local card = Kit.Card(page, { gap = 14 })
   local entry = draft
   local field
+  local preview = Kit.Stack(card, { gap = 8 })
+  local function showPreview()
+    UI.Refill(preview, function(target)
+      local item = ns.Platform.ParseCraftItemLink(entry.target)
+      if item or entry.recipe then
+        local name, icon, link = Crafting.Title({ item = item, recipe = entry.recipe, name = entry.name })
+        Kit.ItemLabel(target, { text = name, icon = icon, link = link, size = 32 })
+      end
+    end)
+  end
+  showPreview()
   if entry.recipe then
-    Kit.Label(card, { text = entry.name })
+    Kit.Label(card, { text = ns.Professions.NameForId(entry.prof, tostring(entry.prof)), color = "muted" })
   else
-    Kit.Label(card, { text = L("Item to be confirmed") })
-    field = linkedEdit(card, entry.target, function(text)
+    local object = Kit.Field(card, { label = L("Item to be confirmed") })
+    field = linkedEdit(object, entry.target, function(text)
       entry.target = text
+      showPreview()
+      UI.Relayout()
     end)
     Kit.Label(card, { text = L("You can also type an item name."), color = "muted" })
-    Kit.Dropdown(card, {
+    local names = {}
+    for _, profession in ipairs(ns.Professions.ENTRIES) do
+      names[profession.id] = profession.en
+    end
+    for id, name in pairs(index.professions) do
+      names[id] = name
+    end
+    local professions = ns.ViewModel.ProfessionChoices({ professions = names })
+    table.remove(professions, 1)
+    local profession = Kit.Field(card, { label = L("Profession") })
+    Kit.Dropdown(profession, {
       value = entry.prof or false,
-      items = ns.ViewModel.ProfessionChoices(index),
+      placeholder = L("Specify the profession"),
+      items = professions,
       onChange = function(value)
         entry.prof = value or nil
       end,
     })
   end
-  local qty = edit(card, entry.qty, L("Quantity"), function(text)
-    entry.qty = text
-  end)
-  local note = edit(card, entry.note, L("Optional comment"), function(text)
-    entry.note = text
-  end)
-  local days = edit(card, entry.days, L("Expires in days (optional)"), function(text)
-    entry.days = text
-  end)
-  Kit.Dropdown(card, {
+  local numbers = Kit.Row(card, { gap = 20, align = "top" })
+  local function numberField(label, key, low, high, initial)
+    local group = Kit.Field(numbers, { label = label, layout = { width = 190 } })
+    local row = Kit.Row(group, { gap = 6, align = "center" })
+    local box
+    local function step(delta)
+      local value = math.max(low, math.min(high, (tonumber(entry[key]) or initial) + delta))
+      entry[key] = tostring(value)
+      box:SetText(entry[key])
+    end
+    Kit.Button(row, {
+      text = "-",
+      layout = { width = 30 },
+      onClick = function()
+        step(-1)
+      end,
+    })
+    box = Kit.EditBox(row, {
+      text = entry[key] or "",
+      numeric = true,
+      maxLetters = 4,
+      layout = { width = 70 },
+      onChange = function(text)
+        entry[key] = text
+      end,
+    })
+    Kit.Button(row, {
+      text = "+",
+      layout = { width = 30 },
+      onClick = function()
+        step(1)
+      end,
+    })
+    return box
+  end
+  local qty = numberField(L("Quantity"), "qty", 1, 1000, 1)
+  local days = numberField(L("Expiry in days"), "days", 1, 365, 0)
+  Kit.Label(card, { text = L("Leave expiry blank for no deadline."), color = "muted", style = "small" })
+  local priority = Kit.Field(card, { label = L("Priority") })
+  Kit.Dropdown(priority, {
     value = entry.priority or false,
     items = priorities(),
     onChange = function(value)
       entry.priority = value or nil
     end,
   })
+  local comments = Kit.Field(card, { label = L("Optional comment") })
+  Kit.TextArea(comments, {
+    text = entry.note or "",
+    height = 100,
+    onChange = function(text)
+      entry.note = text
+    end,
+  })
   local bar = Kit.Row(card, { gap = 8 })
-  button(bar, L("Publish request"), function()
-    local input = field and field:GetText():match("^%s*(.-)%s*$") or ""
-    local item = ns.Platform.ParseCraftItemLink(input)
-    local recipe = entry.recipe and ns.Platform.GetRecipeInfo(entry.recipe)
-    local output = recipe and ns.Platform.ParseCraftItemLink(recipe.link)
-    local delay = days:GetText()
-    local duration = tonumber(delay)
-    if delay ~= "" and not ns.Validate.Int(duration, 1, 365) then
-      return UI.Notify("error", L("Enter an expiry from 1 to 365 days, or leave it blank."))
-    end
-    local comment = note:GetText()
-    local ok = ns.comm.craftService:Create({
-      recipe = entry.recipe,
-      prof = entry.prof,
-      item = item or (output and { id = output.id }),
-      name = not item and input ~= "" and input or nil,
-      qty = tonumber(qty:GetText()),
-      note = comment ~= "" and comment or nil,
-      expiresAt = duration and ns.Platform.ServerTime() + duration * 86400 or nil,
-      priority = entry.priority,
-    })
-    if ok then
-      draft, view = nil, "requests"
-    end
-    result(ok)
-  end)
+  Kit.Label(bar, { text = "", layout = { weight = 1 } })
   button(bar, L("Cancel"), function()
     draft, view = nil, "requests"
     UI.Redraw()
   end)
+  Kit.Button(bar, {
+    text = L("Post"),
+    variant = "primary",
+    layout = { width = "auto" },
+    onClick = function()
+      if not entry.prof then
+        return UI.Notify("error", L("Specify the profession"))
+      end
+      local input = field and field:GetText():match("^%s*(.-)%s*$") or ""
+      local item = ns.Platform.ParseCraftItemLink(input)
+      local recipe = entry.recipe and ns.Platform.GetRecipeInfo(entry.recipe)
+      local output = recipe and ns.Platform.ParseCraftItemLink(recipe.link)
+      local delay = days:GetText()
+      local duration = tonumber(delay)
+      if delay ~= "" and not ns.Validate.Int(duration, 1, 365) then
+        return UI.Notify("error", L("Enter an expiry from 1 to 365 days, or leave it blank."))
+      end
+      local comment = (entry.note or ""):gsub("%s+", " "):match("^%s*(.-)%s*$")
+      local ok = ns.comm.craftService:Create({
+        recipe = entry.recipe,
+        prof = entry.prof,
+        item = item or (output and { id = output.id }),
+        name = not item and input ~= "" and input or nil,
+        qty = tonumber(qty:GetText()),
+        note = comment ~= "" and comment or nil,
+        expiresAt = duration and ns.Platform.ServerTime() + duration * 86400 or nil,
+        priority = entry.priority,
+      })
+      if ok then
+        draft, view = nil, "requests"
+      end
+      result(ok)
+    end,
+  })
 end
 
 local function showDelivery(parent, delivery)
@@ -344,111 +411,119 @@ local function drawBoard(page, service, index)
       UI.Redraw()
     end,
   })
-  local labels = statuses()
-  local choices = { { value = false, text = L("All states") } }
-  for _, state in ipairs({ "requested", "assigned", "attended", "cancelled", "expired" }) do
-    choices[#choices + 1] = { value = state, text = labels[state] }
-  end
-  local picker = Kit.Row(page, { gap = 8 })
-  local names = service.professions()
-  for id, name in pairs(index.professions) do
-    names[id] = name
-  end
-  local professions = ns.ViewModel.ProfessionChoices({ professions = names })
-  Kit.Dropdown(picker, {
-    items = professions,
-    value = filters.prof,
+  local controls = Kit.Row(page, { gap = 16, align = "center" })
+  button(controls, filtersOpen and L("Hide filters") or L("Filters"), function()
+    filtersOpen = not filtersOpen
+    UI.Redraw()
+  end)
+  Kit.Switch(controls, {
+    label = L("Only craftable by me"),
+    checked = filters.compatible,
     layout = { weight = 1 },
     onChange = function(value)
-      filters.prof = value
-      filters.page = 1
+      filters.compatible, filters.page = value, 1
       UI.Redraw()
     end,
   })
-  Kit.Dropdown(picker, {
-    items = choices,
-    value = filters.state,
-    layout = { weight = 1 },
-    onChange = function(value)
-      filters.state = value
-      filters.page = 1
-      UI.Redraw()
-    end,
-  })
-  local search = Kit.Row(page, { gap = 8 })
-  Kit.EditBox(search, {
-    text = filters.text,
-    placeholder = L("Search by name or recipe"),
-    layout = { weight = 1 },
-    onChange = function(text, userInput)
-      if userInput then
-        filters.text = text
-      end
-    end,
-    onEnter = function(text)
-      filters.text = text
-      filters.query = text
+  if filtersOpen then
+    local panel = Kit.Card(page, { gap = 12 })
+    local labels = statuses()
+    local choices = { { value = false, text = L("All states") } }
+    for _, state in ipairs({ "requested", "assigned", "attended", "cancelled", "expired" }) do
+      choices[#choices + 1] = { value = state, text = labels[state] }
+    end
+    local picker = Kit.Row(panel, { gap = 8 })
+    local names = service.professions()
+    for id, name in pairs(index.professions) do
+      names[id] = name
+    end
+    local professions = ns.ViewModel.ProfessionChoices({ professions = names })
+    Kit.Dropdown(picker, {
+      items = professions,
+      value = filters.prof,
+      layout = { weight = 1 },
+      onChange = function(value)
+        filters.prof = value
+        filters.page = 1
+        UI.Redraw()
+      end,
+    })
+    Kit.Dropdown(picker, {
+      items = choices,
+      value = filters.state,
+      layout = { weight = 1 },
+      onChange = function(value)
+        filters.state = value
+        filters.page = 1
+        UI.Redraw()
+      end,
+    })
+    local function applySearch(text)
+      filters.text = text or filters.text
+      filters.item = ns.Platform.ParseCraftItemLink(filters.text)
+      filters.query = filters.item and "" or filters.text
       filters.ownerQuery = filters.owner
       filters.page = 1
       UI.Redraw()
-    end,
-  })
-  button(search, L("Search"), function()
-    filters.query = filters.text
-    filters.ownerQuery = filters.owner
-    filters.page = 1
-    UI.Redraw()
-  end)
-  Kit.EditBox(search, {
-    text = filters.owner,
-    placeholder = L("Filter by requester"),
-    layout = { weight = 1 },
-    onChange = function(text, userInput)
-      if userInput then
-        filters.owner = text
-      end
-    end,
-    onEnter = function(text)
-      filters.owner = text
-      filters.ownerQuery = text
-      filters.query = filters.text
-      filters.page = 1
-      UI.Redraw()
-    end,
-  })
-  local itemFilter = Kit.Row(page, { gap = 8, align = "center" })
-  linkedEdit(itemFilter, filters.itemLink, function(text)
-    filters.itemLink = text
-    local item = ns.Platform.ParseCraftItemLink(text)
-    if item or text == "" then
-      filters.item = item
-      filters.page = 1
-      UI.Redraw()
     end
-  end)
-  if filters.item then
-    local name, icon, link = Crafting.Title({ item = filters.item })
-    Kit.ItemLabel(itemFilter, { text = name, icon = icon, link = link, size = 22 })
-    button(itemFilter, L("Clear item filter"), function()
-      filters.item, filters.itemLink = nil, nil
+    local search = Kit.Row(panel, { gap = 8 })
+    local field = Kit.EditBox(search, {
+      text = filters.text,
+      placeholder = L("Name, recipe or item link"),
+      layout = { weight = 1 },
+      onChange = function(text, userInput)
+        if userInput then
+          filters.text = text
+        end
+      end,
+      onEnter = applySearch,
+    })
+    field.opts.onItemLink = function(link)
+      applySearch(link)
+    end
+    field.opts.onChange = function(text, userInput)
+      if userInput then
+        filters.text = text
+        if ns.Platform.ParseCraftItemLink(text) then
+          applySearch(text)
+        end
+      end
+    end
+    Kit.EditBox(panel, {
+      text = filters.owner,
+      placeholder = L("Filter by requester"),
+      layout = { weight = 1 },
+      onChange = function(text, userInput)
+        if userInput then
+          filters.owner = text
+        end
+      end,
+      onEnter = function(text)
+        filters.owner = text
+        applySearch()
+      end,
+    })
+    if filters.item then
+      local name, icon, link = Crafting.Title({ item = filters.item })
+      Kit.ItemLabel(panel, { text = name, icon = icon, link = link, size = 22 })
+    end
+    local actions = Kit.Row(panel, { gap = 8, align = "center" })
+    Kit.Label(actions, { text = "", layout = { weight = 1 } })
+    button(actions, L("Clear filters"), function()
+      filters = { prof = false, state = false, text = "", query = "", owner = "", compatible = false }
       UI.Redraw()
     end)
+    Kit.Button(actions, {
+      text = L("Search"),
+      variant = "primary",
+      layout = { width = "auto" },
+      onClick = function()
+        applySearch()
+      end,
+    })
   end
-  Kit.Chip(page, {
-    text = L("Only craftable by me"),
-    fixed = true,
-    active = filters.compatible,
-    onToggle = function(value)
-      filters.compatible = value
-      filters.page = 1
-      UI.Redraw()
-    end,
-  })
-  button(page, L("Clear filters"), function()
-    filters = { prof = false, state = false, text = "", query = "", owner = "", compatible = false }
-    UI.Redraw()
-  end)
   local own = service.own()
+  local labels = statuses()
   local rows = requestRows(service, own)
   local pages = math.max(1, math.ceil(#rows / 20))
   local pageNumber = math.min(filters.page or 1, pages)

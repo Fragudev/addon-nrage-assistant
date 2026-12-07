@@ -599,8 +599,9 @@ while the field is focused when supported by the game, or type the item name. Se
 a comment, priority or expiry from 1 to 365 days. An empty expiry has no deadline.
 
 A compatible new request alerts characters with a matching scanned recipe. Use **Only craftable by me** to show
-requests that your character can craft. Search by name or recipe with **Search** or Enter. Profession, state, and linked
-item filters apply as soon as they change. **Clear filters** resets the search. Other members can reply by whisper and
+requests that your character can craft. Open **Filters** to search with a single field for a name, recipe or item link.
+Use **Search** or Enter for text. Profession, state, and linked item filters apply as soon as they change.
+**Clear filters** resets the search. Other members can reply by whisper and
 offer to craft. The requester chooses one crafter. Once the full quantity is delivered, the crafter reviews and
 confirms the exact item and the requester confirms receipt. For a request by name, the crafter links the item at
 delivery. A different item requires a new request. An active assignment can be cancelled or returned to the board.
