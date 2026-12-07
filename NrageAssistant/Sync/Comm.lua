@@ -72,7 +72,6 @@ function Comm.New(deps)
     onApproverHello = deps.onApproverHello,
     -- Ledger pages arrive in bursts (one whisper per page), so they have a limit of their own.
     ledgerInbox = deps.ledgerInbox or ns.Inbox.New({ maxPerWindow = ns.Constants.PVP_LEDGER_PAGES_MAX }),
-    craftInbox = ns.Inbox.New({ maxPerWindow = 90 }),
     ledgerServed = {},
     ledgerServedCount = 0,
     lastLedgerRequestAt = nil,
@@ -614,6 +613,9 @@ function Comm:HandleWhisper(text, sender)
   local expectingCraft = self.craftExpectedUntil
     and now <= self.craftExpectedUntil
     and ns.PermissionService.Can(role, "craft_relay")
+  if expectingCraft and not self.craftInbox then
+    self.craftInbox = ns.Inbox.New({ maxPerWindow = 90 })
+  end
   local limiter = expectingCraft and self.craftInbox or (expectingLedger and self.ledgerInbox or self.snapshotInbox)
   if not limiter:AllowRate(sender, now) then
     return false, "rate_limited"
