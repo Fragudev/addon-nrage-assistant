@@ -1,6 +1,6 @@
 local _, ns = ...
 
--- Rules shared by everything that applies received data (raid events, loot council):
+-- Rules shared by everything that applies received data (raid events, loot):
 -- who is allowed, how far in the future a timestamp may claim to be, which of two records wins,
 -- and whether a tombstone blocks an upsert.
 local SyncRules = {}

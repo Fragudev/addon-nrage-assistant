@@ -20,8 +20,9 @@ local function sortedKeys(tbl)
   return keys
 end
 
--- Every live record and every tombstone, in a deterministic order (events first, deletes last).
-function Transfer.BuildItems(events, tombstones)
+-- Every live record and every tombstone, in a deterministic order (events first, deletes last). `loot` (optional) is
+-- the loot table (db.global.loot): its records go after the events, `maxLoot` (default: all) limiting how many.
+function Transfer.BuildItems(events, tombstones, loot, maxLoot)
   local items = {}
   local function add(messageType, payload)
     items[#items + 1] = { t = messageType, p = payload }
@@ -39,10 +40,11 @@ function Transfer.BuildItems(events, tombstones)
     for _, assignmentId in ipairs(sortedKeys(event.assignments)) do
       add("ASSIGN_UPSERT", ns.EventSync.AssignPayload(eventId, event.assignments[assignmentId]))
     end
-    -- Sessions and awards only: candidates and votes cannot be re-attributed to another sender.
-    for _, item in ipairs(ns.LootSync.SessionItems(eventId, event)) do
-      add(item.t, item.p)
-      items[#items].awardedBy = item.awardedBy
+  end
+
+  if loot then
+    for _, item in ipairs(ns.LootSync.SnapshotItems(loot, tombstones, maxLoot or ns.Constants.IMPORT_MAX_ITEMS)) do
+      items[#items + 1] = item
     end
   end
 
@@ -66,9 +68,9 @@ function Transfer.BuildItems(events, tombstones)
 end
 
 -- Returns the text, or nil plus "encode_failed".
-function Transfer.Export(libs, events, tombstones)
+function Transfer.Export(libs, events, tombstones, loot)
   local ok, encoded = pcall(function()
-    local serialized = libs.serialize:Serialize({ items = Transfer.BuildItems(events, tombstones) })
+    local serialized = libs.serialize:Serialize({ items = Transfer.BuildItems(events, tombstones, loot) })
     return libs.deflate:EncodeForPrint(libs.deflate:CompressDeflate(serialized))
   end)
   if not ok or type(encoded) ~= "string" then
@@ -136,6 +138,8 @@ end
 -- `announcements` (optional) is the announcements store, `maxAnnouncements` how many of its live
 -- announcements and removals to add (after the rank map) and `now` the server time that decides which have
 -- expired; like the rules they are only worth carrying from a gm or cogm (see AnnouncementSync).
+-- `loot` (optional) is the loot table (db.global.loot) and `maxLoot` how many of its records to add, last: the
+-- configuration of every roster first, then the newest history (see LootSync.SnapshotItems).
 function Transfer.BuildSnapshot(
   events,
   tombstones,
@@ -153,7 +157,9 @@ function Transfer.BuildSnapshot(
   rankMap,
   announcements,
   maxAnnouncements,
-  now
+  now,
+  loot,
+  maxLoot
 )
   local list = {}
   for _, event in pairs(events) do
@@ -212,6 +218,11 @@ function Transfer.BuildSnapshot(
       items[#items + 1] = item
     end
   end
+  if loot and maxLoot and maxLoot > 0 then
+    for _, item in ipairs(ns.LootSync.SnapshotItems(loot, tombstones, maxLoot)) do
+      items[#items + 1] = item
+    end
+  end
   return items
 end
 
@@ -236,21 +247,6 @@ local function applyPvPItem(item, ctx, sender, role)
     return false, invalid
   end
   return ns.PvPSync.Apply(ctx, message, owner, role, relayed)
-end
-
--- The original awarder of a LOOT_AWARD item, when it can be trusted: a character key that this client's own guild
--- roster knows as somebody who manages loot. Nil otherwise (a text import never has a roster), and the sender stays
--- the awarder.
-local function relayedAwarder(item, ctx)
-  local by = item.awardedBy
-  if type(by) ~= "string" or not ctx.roleOf or not ns.EventModel.IsCharacterKey(by) then
-    return nil
-  end
-  local role = ctx.roleOf(by)
-  if role ~= nil and ns.PermissionService.Can(role, "loot_manage") then
-    return by
-  end
-  return nil
 end
 
 -- A blacklist item of a snapshot, applied as if its sender had sent it. The author and date it carries are only
@@ -354,9 +350,9 @@ end
 -- `ctx.guildKos` is (see GuildKosSync); the readiness rules likewise when `ctx.readinessRules` is there. Returns
 -- { total, applied, pvp (how many of those were PvP), blacklist (how many were blacklist), guildKos (how many were
 -- guild Kill On Sight), rules (how many roster rule sets were applied), rankMap (1 when the rank map was applied),
--- announcements (how many were announcements, applied when `ctx.announcements` is there;
--- `ctx.onAnnouncement(announcement)` hears each stored one), skipped = { [reason] = count }, firstError (the first
--- error an item raised, if any) }.
+-- loot (how many were loot records), announcements (how many were announcements, applied when
+-- `ctx.announcements` is there; `ctx.onAnnouncement(announcement)` hears each stored one), skipped = { [reason] =
+-- count }, firstError (the first error an item raised, if any) }.
 function Transfer.ApplyItems(items, ctx, sender, role)
   local summary = {
     total = #items,
@@ -368,6 +364,7 @@ function Transfer.ApplyItems(items, ctx, sender, role)
     rosters = 0,
     rankMap = 0,
     announcements = 0,
+    loot = 0,
     skipped = {},
   }
   local function skip(why)
@@ -469,17 +466,19 @@ function Transfer.ApplyItems(items, ctx, sender, role)
       if not message then
         skip(invalid)
       else
-        -- A sign-up in a snapshot is relayed by a leader; see EventSync's applySignupUpsert. An award keeps its
-        -- original awarder; see LootSync's applyAward.
+        -- A sign-up in a snapshot is relayed by a leader (EventSync's applySignupUpsert). Loot records are state, not
+        -- events (LootSync).
         local applyCtx = ctx
-        if item.t == "SIGNUP_UPSERT" then
+        local isLoot = ns.LootSync ~= nil and ns.LootSync.IsLootMessage(item.t)
+        if item.t == "SIGNUP_UPSERT" or isLoot then
           applyCtx = setmetatable({ relay = true }, { __index = ctx })
-        elseif item.t == "LOOT_AWARD" then
-          applyCtx = setmetatable({ awardedBy = relayedAwarder(item, ctx) }, { __index = ctx })
         end
         local ok, why = ns.EventSync.Apply(applyCtx, message, sender, role)
         if ok then
           summary.applied = summary.applied + 1
+          if isLoot then
+            summary.loot = summary.loot + 1
+          end
         else
           skip(why)
         end

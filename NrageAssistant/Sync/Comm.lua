@@ -16,6 +16,8 @@ Comm.__index = Comm
 --       lfgService and onLfgChange(messageType) (all
 --       optional), announcements (the announcements store, see AnnouncementSync), onAnnouncement(announcement) (each
 --       stored one) and onAnnouncementChange(messageType) (all optional),
+--       loot (the loot table, db.global.loot), onLootChange(messageType) and onLootLive(messageType, sender, payload)
+--       (all optional: the second one hears SR_ITEM and SR_RESPONSE, which are never stored),
 --       rosters and members (tables: raid rosters, and the role and roster of each member) and
 --       onRosterChange(messageType) (optional), pvpSeason (the season ledger table, see PvPSeasonSync),
 --       onPvPSeasonChange(messageType) and onPvPSeasonClosed(seasonId) (optional), ledgerInbox (optional),
@@ -37,8 +39,10 @@ function Comm.New(deps)
     roleOf = deps.roleOf,
     ownRole = deps.ownRole,
     isOnline = deps.isOnline,
-    onLootChange = deps.onLootChange,
     onEventChange = deps.onEventChange,
+    loot = deps.loot,
+    onLootChange = deps.onLootChange,
+    onLootLive = deps.onLootLive,
     pvpStats = deps.pvpStats or {},
     pvpResets = deps.pvpResets or {},
     onPvPChange = deps.onPvPChange,
@@ -518,7 +522,11 @@ function Comm:SendSnapshot(target)
       -- Only a gm or cogm snapshot carries announcements: the receiver applies them under the role of the sender.
       ns.PermissionService.Can(self.ownRole and self.ownRole(), "announce_manage") and self.announcements or nil,
       math.floor(constants.ANNOUNCE_SNAPSHOT_MAX * count / constants.SYNC_MAX_EVENTS),
-      self.platform.ServerTime()
+      self.platform.ServerTime(),
+      -- The loot records of every roster; a receiver applies each under the role of the sender, so only what that
+      -- sender may author counts.
+      self.loot,
+      math.floor(constants.LOOT_SNAPSHOT_MAX * count / constants.SYNC_MAX_EVENTS)
     )
     if #items == 0 then
       return false, "empty"
@@ -646,6 +654,7 @@ function Comm:HandleWhisper(text, sender)
 
   local ctx = self:PvPContext()
   ctx.events, ctx.tombstones = self.events, self.tombstones
+  ctx.loot = self.loot
   ctx.blacklist = self.blacklist
   ctx.guildKos = self.guildKos
   ctx.announcements = self.announcements
@@ -661,6 +670,9 @@ function Comm:HandleWhisper(text, sender)
   self.lastSnapshot = { from = sender, applied = summary.applied, total = summary.total, at = self.now() }
   if summary.firstError then
     self:RecordError("snapshot", summary.firstError)
+  end
+  if (summary.loot or 0) > 0 and self.onLootChange then
+    self.onLootChange("SYNC_DATA")
   end
   if summary.pvp > 0 and self.onPvPChange then
     self.onPvPChange("SYNC_DATA")
@@ -695,10 +707,15 @@ function Comm:HandleRaid(sender, message)
     -- The roster of the sender is read from what this client holds, never from the message.
     members = self.members,
     rosters = self.rosters,
+    -- The loot messages are raid messages too (LootSync registers them with EventSync).
+    loot = self.loot,
+    live = self.onLootLive,
   }
   local ok, reason = ns.EventSync.Apply(ctx, message, sender, self.roleOf(sender))
-  if ok and self.onLootChange and message.t:sub(1, 5) == "LOOT_" then
-    self.onLootChange(message.t)
+  if ok and ns.LootSync and ns.LootSync.IsLootMessage(message.t) then
+    if not ns.LootSync.IsLiveMessage(message.t) and self.onLootChange then
+      self.onLootChange(message.t)
+    end
   elseif ok and self.onEventChange then
     self.onEventChange(message.t)
   end
@@ -1148,27 +1165,75 @@ function Comm:SendAssignment(eventId, assignment)
   return self:Send("ASSIGN_UPSERT", payload, ("AS:%s:%s"):format(eventId, assignment.assignmentId))
 end
 
-function Comm:SendLootSession(eventId, session)
-  local payload = ns.LootSync.SessionPayload(eventId, session)
-  return self:Send("LOOT_SESSION", payload, ("LS:%s:%s"):format(eventId, session.sessionId))
+-- Soft Reserve loot (LootSync). Records are keyed by what they are about, so a newer one replaces one still waiting in
+-- the queue; an award or adjustment has an id of its own and never replaces another. The live messages (an item
+-- opened, an answer) are refused during a lockdown instead of waiting: they are only worth something now.
+function Comm:SendLootReserve(rosterId, player, record)
+  local payload = ns.LootSync.ReservePayload(rosterId, player, record)
+  return self:Send("SR_RESERVE", payload, ("SRR:%s:%s"):format(rosterId, player))
 end
 
-function Comm:SendLootAward(eventId, session)
-  if not session.award then
-    return false, "no_award"
+function Comm:SendLootCatalog(rosterId, itemId, item)
+  local payload = ns.LootSync.CatalogPayload(rosterId, itemId, item)
+  return self:Send("SR_CATALOG", payload, ("SRC:%s:%d"):format(rosterId, itemId))
+end
+
+function Comm:SendLootCatalogDelete(rosterId, itemId)
+  local payload = ns.LootSync.CatalogDeletePayload(self.tombstones, rosterId, itemId)
+  if not payload then
+    return false, "no_tombstone"
   end
-  local payload = ns.LootSync.AwardPayload(eventId, session)
-  return self:Send("LOOT_AWARD", payload, ("LA:%s:%s"):format(eventId, session.sessionId))
+  return self:Send("SR_CATALOG", payload, ("SRC:%s:%d"):format(rosterId, itemId))
 end
 
-function Comm:SendLootCandidate(eventId, sessionId, candidate)
-  local payload = ns.LootSync.CandidatePayload(eventId, sessionId, candidate)
-  return self:Send("LOOT_CANDIDATE", payload, ("LC:%s:%s"):format(eventId, sessionId))
+function Comm:SendLootHard(rosterId, itemId, entry)
+  local payload = ns.LootSync.HardPayload(rosterId, itemId, entry)
+  return self:Send("SR_HARD", payload, ("SRH:%s:%d"):format(rosterId, itemId))
 end
 
-function Comm:SendLootVote(eventId, sessionId, vote)
-  local payload = ns.LootSync.VotePayload(eventId, sessionId, vote)
-  return self:Send("LOOT_VOTE", payload, ("LV:%s:%s"):format(eventId, sessionId))
+function Comm:SendLootHardDelete(rosterId, itemId)
+  local payload = ns.LootSync.HardDeletePayload(self.tombstones, rosterId, itemId)
+  if not payload then
+    return false, "no_tombstone"
+  end
+  return self:Send("SR_HARD", payload, ("SRH:%s:%d"):format(rosterId, itemId))
+end
+
+function Comm:SendLootSeason(rosterId, season)
+  return self:Send("SR_SEASON", ns.LootSync.SeasonPayload(rosterId, season), "SRS:" .. rosterId)
+end
+
+function Comm:SendLootSession(rosterId, session)
+  local payload = ns.LootSync.SessionPayload(rosterId, session)
+  return self:Send("SR_SESSION", payload, ("SRN:%s:%s"):format(rosterId, session.sessionId))
+end
+
+function Comm:SendLootAward(rosterId, award)
+  local payload = ns.LootSync.AwardPayload(rosterId, award)
+  return self:Send("SR_AWARD", payload, ("SRA:%s:%s"):format(rosterId, award.awardId))
+end
+
+function Comm:SendLootUndo(rosterId, award)
+  if not award.undone then
+    return false, "not_undone"
+  end
+  local payload = ns.LootSync.UndoPayload(rosterId, award)
+  return self:Send("SR_UNDO", payload, ("SRU:%s:%s"):format(rosterId, award.awardId))
+end
+
+function Comm:SendLootAdjust(rosterId, adjustment)
+  local payload = ns.LootSync.AdjustPayload(rosterId, adjustment)
+  return self:Send("SR_ADJUST", payload, ("SRJ:%s:%s"):format(rosterId, adjustment.adjustmentId))
+end
+
+function Comm:SendLootItem(rosterId, sessionId, openId, itemId, itemName)
+  local payload = ns.LootSync.ItemPayload(rosterId, sessionId, openId, itemId, itemName)
+  return self:Send("SR_ITEM", payload, "SRI:" .. openId)
+end
+
+function Comm:SendLootResponse(rosterId, sessionId, openId, itemId, response)
+  local payload = ns.LootSync.ResponsePayload(rosterId, sessionId, openId, itemId, response)
+  return self:Send("SR_RESPONSE", payload, ("SRP:%s:%s"):format(openId, self.platform.GetIdentityKey()))
 end
 
 -- The own counters. Keyed, so a newer message replaces one still waiting in the queue.
@@ -1553,6 +1618,19 @@ function Comm.Start()
     roster = ns.db.global.roster,
     events = ns.db.global.events,
     tombstones = ns.db.global.sync.tombstones,
+    loot = ns.db.global.loot,
+    -- A stored loot record that arrives redraws the Loot tab; the live ones (an item opened, an answer) go to the
+    -- session controller Init creates.
+    onLootChange = function(messageType)
+      if ns.LootChanged then
+        ns.LootChanged(messageType)
+      end
+    end,
+    onLootLive = function(messageType, sender, payload)
+      if ns.lootSession then
+        ns.lootSession:OnMessage(messageType, sender, payload)
+      end
+    end,
     -- Looked up lazily: the guild roster is created right after Comm starts.
     roleOf = function(sender)
       if not ns.guildRoster then
@@ -1567,11 +1645,6 @@ function Comm.Start()
     isOnline = function(name)
       local entry = ns.guildRoster and ns.guildRoster:Lookup(name)
       return entry and entry.online
-    end,
-    onLootChange = function()
-      if ns.UI and ns.UI.LootChanged then
-        ns.UI.LootChanged()
-      end
     end,
     onEventChange = function()
       if ns.UI and ns.UI.EventsChanged then

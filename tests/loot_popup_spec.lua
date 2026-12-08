@@ -1,362 +1,347 @@
-local function load_controller()
-  local ns = { UI = { lootListeners = {} } }
-  assert(loadfile("NrageAssistant/Core/Locale.lua"))("NrageAssistant", ns)
-  assert(loadfile("NrageAssistant/UI/LootPopup.lua"))("NrageAssistant", ns)
-  return ns.LootPopup.Controller, ns
+-- The decisions of the loot popup (UI/LootPopup.lua), apart from its frame: when it shows, moves its countdown and
+-- closes, and what it draws.
+local FakeKit = dofile("tests/support/fake_kit.lua")
+
+local function load_popup()
+  local ns = {}
+  for _, path in ipairs({ "Core/Constants", "Core/Locale", "UI/LootPopup" }) do
+    assert(loadfile("NrageAssistant/" .. path .. ".lua"))("NrageAssistant", ns)
+  end
+  return ns.LootPopup, ns
 end
 
-local Controller, ns = load_controller()
+local LootPopup, ns = load_popup()
+local Controller = LootPopup.Controller
 
--- Fakes only what the popup touches: what is waiting, the lockdown, the timer and the two frame actions.
-local function build(waiting)
-  local env = { waiting = waiting, locked = false, shown = {}, hidden = 0, timers = {} }
-  env.controller = Controller.New({
-    pending = function(dismissed)
-      local list = {}
-      for _, entry in ipairs(env.waiting) do
-        if not dismissed[entry.sessionId] then
-          list[#list + 1] = entry
-        end
-      end
-      return list
-    end,
-    isLockedDown = function()
-      return env.locked
+local function view(key, remaining)
+  return { key = key, remaining = remaining or 30, countdownText = (remaining or 30) .. " s left" }
+end
+
+local function build(overrides)
+  local env = { current = view("o1"), shown = {}, updated = {}, hidden = 0, timers = {}, alerts = 0 }
+  local deps = {
+    view = function()
+      return env.current
     end,
     after = function(seconds, fn)
       env.timers[#env.timers + 1] = { seconds = seconds, fn = fn }
     end,
-    show = function(entries)
-      env.shown[#env.shown + 1] = entries
+    show = function(shown)
+      env.shown[#env.shown + 1] = shown
+    end,
+    update = function(updated)
+      env.updated[#env.updated + 1] = updated
     end,
     hide = function()
       env.hidden = env.hidden + 1
     end,
-  })
+    alert = function()
+      env.alerts = env.alerts + 1
+    end,
+  }
+  for key, value in pairs(overrides or {}) do
+    deps[key] = value
+  end
+  env.controller = Controller.New(deps)
   return env
 end
 
-local function entry(id)
-  return { sessionId = id, itemName = "Item " .. id, eventTitle = "Raid" }
-end
-
 describe("LootPopup controller", function()
-  it("is hooked to the loot change notification", function()
-    assert.are.equal(ns.LootPopup.Refresh, ns.UI.lootListeners[1])
-  end)
-
-  it("shows what is waiting for an answer", function()
-    local env = build({ entry("s1"), entry("s2") })
+  it("shows an item once, alerts once and starts the countdown", function()
+    local env = build()
     env.controller:Refresh()
     assert.are.equal(1, #env.shown)
-    assert.are.equal(2, #env.shown[1])
-  end)
-
-  it("does not rebuild while the list of waiting items is the same", function()
-    local env = build({ entry("s1") })
-    env.controller:Refresh()
-    env.controller:Refresh()
-    env.controller:Refresh()
-    assert.are.equal(1, #env.shown)
-  end)
-
-  it("rebuilds when an item arrives or one is answered, and closes when none is left", function()
-    local env = build({ entry("s1") })
-    env.controller:Refresh()
-    env.waiting[#env.waiting + 1] = entry("s2")
-    env.controller:Refresh()
-    assert.are.equal(2, #env.shown)
-
-    env.controller:Dismiss("s1")
-    env.controller:Refresh()
-    assert.are.equal(3, #env.shown)
-    assert.are.equal("s2", env.shown[3][1].sessionId)
-
-    env.controller:Dismiss("s2")
-    env.controller:Refresh()
-    assert.are.equal(1, env.hidden)
-    env.controller:Refresh()
-    assert.are.equal(1, env.hidden)
-  end)
-
-  it("never shows during a lockdown: it waits, then shows once the lockdown is over", function()
-    local env = build({ entry("s1") })
-    env.locked = true
-    env.controller:Refresh()
-    env.controller:Refresh()
-    assert.are.equal(0, #env.shown)
-    assert.are.equal(1, #env.timers)
-    assert.are.equal(5, env.timers[1].seconds)
-
-    env.timers[1].fn()
-    assert.are.equal(0, #env.shown)
-    assert.are.equal(2, #env.timers)
-
-    env.locked = false
-    env.timers[2].fn()
-    assert.are.equal(1, #env.shown)
-  end)
-
-  it("does not offer again what was passed on, even if it is still open", function()
-    local env = build({ entry("s1") })
-    env.controller:Dismiss("s1")
-    env.controller:Refresh()
-    assert.are.equal(0, #env.shown)
-  end)
-
-  it("lets a closed window be reopened by a new item", function()
-    local env = build({ entry("s1") })
-    env.controller:Refresh()
-    env.controller:Hide()
-    env.controller:Dismiss("s1")
-    env.waiting[#env.waiting + 1] = entry("s2")
-    env.controller:Refresh()
-    assert.are.equal(2, #env.shown)
-    assert.are.equal("s2", env.shown[2][1].sessionId)
-  end)
-end)
-
-describe("LootPopup controller countdown", function()
-  local function counting(waiting, timeout)
-    local env = { waiting = waiting, clock = 100, shown = {}, hidden = 0, timers = {}, statuses = {} }
-    env.controller = Controller.New({
-      pending = function(dismissed)
-        local list = {}
-        for _, waiting_entry in ipairs(env.waiting) do
-          if not dismissed[waiting_entry.sessionId] then
-            list[#list + 1] = waiting_entry
-          end
-        end
-        return list
-      end,
-      isLockedDown = function()
-        return env.locked == true
-      end,
-      after = function(seconds, fn)
-        env.timers[#env.timers + 1] = { seconds = seconds, fn = fn }
-      end,
-      show = function(entries)
-        env.shown[#env.shown + 1] = entries
-      end,
-      hide = function()
-        env.hidden = env.hidden + 1
-      end,
-      now = function()
-        return env.clock
-      end,
-      timeout = timeout,
-      status = function(text)
-        env.statuses[#env.statuses + 1] = text
-      end,
-    })
-    function env.tick()
-      table.remove(env.timers, 1).fn()
-    end
-    return env
-  end
-
-  it("counts down once the popup is shown and says how long is left", function()
-    local env = counting({ entry("s1") }, 60)
-    env.controller:Refresh()
+    assert.are.equal("o1", env.shown[1].key)
+    assert.are.equal(1, env.alerts)
     assert.are.equal(1, #env.timers)
     assert.are.equal(1, env.timers[1].seconds)
+  end)
 
-    env.clock = 110
-    env.tick()
-    assert.are.equal("Passing on the next item in 50 s unless you answer.", env.statuses[1])
+  it("moves the countdown instead of building the popup again", function()
+    local env = build()
+    env.controller:Refresh()
+    env.current = view("o1", 20)
+    env.controller:Refresh()
+    assert.are.equal(1, #env.shown)
+    assert.are.equal("20 s left", env.updated[1].countdownText)
     assert.are.equal(1, #env.timers)
+    assert.are.equal(1, env.alerts)
   end)
 
-  it("passes on an item nobody answered, which closes the popup when none is left", function()
-    local env = counting({ entry("s1") }, 60)
+  it("ticks every second until the item is gone, then closes", function()
+    local env = build()
     env.controller:Refresh()
-    env.clock = 161
-    env.tick()
+    env.current = view("o1", 29)
+    env.timers[1].fn()
+    assert.are.equal(1, #env.updated)
+    assert.are.equal(2, #env.timers)
+    env.current = nil
+    env.timers[2].fn()
     assert.are.equal(1, env.hidden)
-    assert.is_true(env.controller.dismissed.s1)
+    assert.are.equal(2, #env.timers)
   end)
 
-  it("times each item from when it was first shown, not from when the others were", function()
-    local env = counting({ entry("s1") }, 60)
+  it("closes when the item was answered, and shows the next one", function()
+    local env = build()
     env.controller:Refresh()
-    env.clock = 140
-    env.waiting[#env.waiting + 1] = entry("s2")
+    env.current = nil
     env.controller:Refresh()
-    env.clock = 165
-    env.tick()
-    assert.is_true(env.controller.dismissed.s1)
-    assert.is_nil(env.controller.dismissed.s2)
-    assert.are.equal("s2", env.shown[#env.shown][1].sessionId)
+    assert.are.equal(1, env.hidden)
+    env.current = view("o2")
+    env.controller:Refresh()
+    assert.are.equal("o2", env.shown[2].key)
+    assert.are.equal(2, env.alerts)
   end)
 
-  it("does not count a lockdown, because nothing is shown then", function()
-    local env = counting({ entry("s1") }, 60)
-    env.locked = true
+  it("stays closed for an item the player closed, until another comes", function()
+    local env = build()
     env.controller:Refresh()
-    env.clock = 500
-    env.locked = false
-    env.tick()
+    env.controller:Closed()
     env.controller:Refresh()
-    env.clock = 530
-    env.tick()
-    assert.is_nil(env.controller.dismissed.s1)
+    assert.are.equal(1, #env.shown)
+    env.current = view("o2")
+    env.controller:Refresh()
+    assert.are.equal(2, #env.shown)
   end)
 
-  it("does nothing without a timeout", function()
-    local env = counting({ entry("s1") }, nil)
+  it("does not hide what is not shown", function()
+    local env = build()
+    env.current = nil
     env.controller:Refresh()
-    assert.are.equal(0, #env.timers)
+    env.controller:Hide()
+    assert.are.equal(0, env.hidden)
+  end)
+
+  it("keeps going when the alert raises", function()
+    local env = build({
+      alert = function()
+        error("no sound")
+      end,
+    })
+    env.controller:Refresh()
+    assert.are.equal(1, #env.shown)
   end)
 end)
 
-describe("LootPopup session bookkeeping", function()
-  it("forgets the sessions that do not exist any more", function()
-    local env = build({ entry("s1"), entry("s2") })
-    env.controller:Dismiss("s1")
-    env.controller:Dismiss("gone")
-    env.controller.firstShown.gone = 5
-    env.controller.firstShown.s2 = 6
-    env.controller:Prune({ s1 = true, s2 = true })
-    assert.is_true(env.controller.dismissed.s1)
-    assert.is_nil(env.controller.dismissed.gone)
-    assert.is_nil(env.controller.firstShown.gone)
-    assert.are.equal(6, env.controller.firstShown.s2)
-  end)
-
-  it("moves the footer and the bars of a drawn popup without drawing it again", function()
-    local texts, values = {}, {}
-    local refs = {
-      footer = {
-        SetText = function(_, text)
-          texts[#texts + 1] = text
-        end,
-      },
-      bars = {
-        {
-          sessionId = "s1",
-          bar = {
-            SetValue = function(_, value)
-              values[#values + 1] = value
-            end,
-          },
-        },
-        {
-          sessionId = "s2",
-          bar = {
-            SetValue = function()
-              error("no time left for s2")
-            end,
-          },
-        },
-      },
+describe("LootPopup.Draw", function()
+  local function draw(buttons)
+    ns.Kit = FakeKit.new({ Theme = {}, Util = {}, Calendar = {}, Icons = {}, Pixel = {} })
+    local stack = ns.Kit.Stack(nil, {})
+    local pressed = {}
+    local popup = {
+      itemId = 19019,
+      itemName = "Thunderfury",
+      text = "Who wants it?",
+      countdownText = "30 s left",
+      buttons = buttons,
     }
-    ns.LootPopup.UpdateCountdown(refs, "soon", function(id)
-      return id == "s1" and 15 or nil
-    end, 60)
-    assert.are.same({ "soon" }, texts)
-    assert.are.same({ 0.25 }, values)
-    assert.has_no.errors(function()
-      ns.LootPopup.UpdateCountdown(nil, "x", function() end, 60)
+    local label = LootPopup.Draw(stack, popup, function(id)
+      pressed[#pressed + 1] = id
     end)
+    return stack, pressed, label
+  end
+
+  it("draws the item, the question, the countdown and one button per answer", function()
+    local stack, pressed, label = draw({ { id = "ms", text = "Main Spec" }, { id = "pass", text = "Pass" } })
+    assert.is_truthy(FakeKit.find(stack, "ItemLabel"))
+    assert.is_truthy(FakeKit.text(stack):find("Who wants it?", 1, true))
+    assert.are.equal("30 s left", label.opts.text)
+    local main = FakeKit.find(stack, "Button", "Main Spec")
+    assert.are.equal("primary", main.opts.variant)
+    assert.are.equal("secondary", FakeKit.find(stack, "Button", "Pass").opts.variant)
+    FakeKit.press(main)
+    FakeKit.press(FakeKit.find(stack, "Button", "Pass"))
+    assert.are.same({ "ms", "pass" }, pressed)
   end)
 
-  it("moves the bar with its setter and never lays it out again", function()
-    local calls = {}
-    local bar = {
-      SetValue = function(_, value)
-        calls[#calls + 1] = value
-      end,
-      Layout = function()
-        error("the countdown must not lay the bar out")
-      end,
-    }
-    local refs = { bars = { { sessionId = "s1", bar = bar } } }
-    ns.LootPopup.UpdateCountdown(refs, nil, function()
-      return 30
-    end, 60)
-    assert.are.same({ 0.5 }, calls)
+  it("draws a single button for a soft reserve", function()
+    local stack = draw({ { id = "pass", text = "Pass" } })
+    assert.are.equal(1, #FakeKit.find_all(stack, "Button"))
   end)
 end)
 
-describe("LootPopup.Pending", function()
-  local Roles = dofile("tests/support/roles.lua")
+describe("LootPopup frame", function()
+  local env, FramePopup, fns
+  local saved_timer, saved_print
 
-  local function rosterEvent(id, rosterId)
-    return {
-      eventId = id,
-      title = id,
-      rosterId = rosterId,
-      loot = { [id] = { sessionId = id, itemName = "Item " .. id, status = "open", candidates = {}, votes = {} } },
-    }
-  end
-
-  local function buildFor(rank)
-    local fresh = { UI = { lootListeners = {} } }
-    for _, path in ipairs({
-      "Core/Constants",
-      "Core/Locale",
-      "Core/Validate",
-      "Domain/PermissionService",
-      "Domain/RosterService",
-      "Domain/EventModel",
-      "Domain/EventService",
-      "Domain/LootModel",
-      "Domain/LootService",
-      "UI/Kit/Theme",
-      "UI/Kit/Util",
-      "UI/Kit/Calendar",
-      "Domain/Professions",
-      "UI/ViewModel",
-      "UI/LootPopup",
-    }) do
-      assert(loadfile("NrageAssistant/" .. path .. ".lua"))("NrageAssistant", fresh)
-    end
-    local members, rosters = Roles.assignments(rank, "Me-Realm")
-    rosters.r2 = { id = "r2", name = "Alts", rev = 1 }
-    fresh.db = {
-      global = {
-        members = members,
-        rosters = rosters,
-        events = { own = rosterEvent("own", "r1"), other = rosterEvent("other", "r2") },
-      },
-    }
-    fresh.Platform = {
-      GetIdentityKey = function()
-        return "Me-Realm"
+  before_each(function()
+    -- The frame is made once per load, so each spec loads the file again.
+    FramePopup, fns = load_popup()
+    env = { current = nil, printed = {}, timers = {}, frames = 0, responded = {} }
+    fns.Kit = FakeKit.new({ Theme = {}, Util = {}, Calendar = {}, Icons = {}, Pixel = {} })
+    fns.active = true
+    fns.modules = nil
+    fns.PopupFrame = {
+      New = function(opts)
+        env.opts = opts
+        env.frames = env.frames + 1
+        env.frame = {
+          shown = false,
+          title = {
+            SetText = function(_, text)
+              env.title = text
+            end,
+          },
+          Hide = function(self)
+            self.shown = false
+          end,
+        }
+        return env.frame
       end,
-      GetOwnGuildRank = Roles.ranking(rank),
+      Fit = function(frame)
+        frame.shown = true
+      end,
     }
-    return fresh
+    fns.ViewModel = {
+      LootPopupView = function()
+        return env.current
+      end,
+      LootError = function(reason)
+        return "error:" .. tostring(reason)
+      end,
+    }
+    fns.Platform = {
+      ServerTime = function()
+        return 100
+      end,
+      PlayAlertSound = function()
+        env.alerted = true
+      end,
+    }
+    fns.lootSession = {
+      State = function()
+        return { incoming = {} }
+      end,
+      Subscribe = function(_, fn)
+        env.subscriber = fn
+      end,
+      Respond = function(_, id)
+        env.responded[#env.responded + 1] = id
+        return env.respondOk ~= false, "no_item"
+      end,
+    }
+    saved_timer, saved_print = _G.C_Timer, _G.print
+    _G.C_Timer = {
+      After = function(seconds, fn)
+        env.timers[#env.timers + 1] = { seconds = seconds, fn = fn }
+      end,
+    }
+    _G.print = function(text)
+      env.printed[#env.printed + 1] = text
+    end
+    FramePopup.Start()
+  end)
+
+  after_each(function()
+    _G.C_Timer, _G.print = saved_timer, saved_print
+  end)
+
+  local function item(key, remaining)
+    return {
+      key = key,
+      title = "Loot",
+      itemId = 19019,
+      itemName = "Thunderfury",
+      text = "Who wants it?",
+      remaining = remaining or 30,
+      countdownText = (remaining or 30) .. " s left",
+      buttons = { { id = "ms", text = "Main Spec" }, { id = "pass", text = "Pass" } },
+    }
   end
 
-  local function ids(list)
-    local out = {}
-    for _, item in ipairs(list) do
-      out[#out + 1] = item.sessionId
+  local function button(text)
+    local found
+    for _, node in ipairs(fns.Kit.fake.nodes) do
+      if node.kind == "Button" and node.opts.text == text and not node.released then
+        found = node
+      end
     end
-    table.sort(out)
-    return out
+    return found
   end
 
-  it("never asks a member or an alter", function()
-    for _, rank in ipairs({ "Member", "Alter" }) do
-      assert.are.same({}, ids(buildFor(rank).LootPopup.Pending({})), rank)
-    end
+  it("builds the frame when an item comes, with its title and buttons, and plays the alert", function()
+    env.current = item("o1")
+    env.subscriber("incoming")
+    assert.are.equal("NrageAssistantLootPopup", env.opts.name)
+    assert.are.equal("lootPopup", env.opts.windowName)
+    assert.are.equal("Loot", env.title)
+    assert.is_true(env.frame.shown)
+    assert.is_truthy(button("Main Spec"))
+    assert.is_true(env.alerted)
   end)
 
-  it("asks roster, rl and officer about the sessions of the own roster only", function()
-    for _, rank in ipairs({ "Roster", "RL", "Officer" }) do
-      assert.are.same({ "own" }, ids(buildFor(rank).LootPopup.Pending({})), rank)
-    end
+  it("ignores the events of the loot master's own item", function()
+    env.current = item("o1")
+    env.subscriber("item")
+    assert.are.equal(0, env.frames)
   end)
 
-  it("asks the guild master and the co-guild master about every roster", function()
-    for _, rank in ipairs({ "GM", "CoGM" }) do
-      assert.are.same({ "other", "own" }, ids(buildFor(rank).LootPopup.Pending({})), rank)
-    end
+  it("sends the answer and tells a refusal in the chat", function()
+    env.current = item("o1")
+    env.subscriber("incoming")
+    FakeKit.press(button("Main Spec"))
+    assert.are.same({ "ms" }, env.responded)
+    assert.are.same({}, env.printed)
+    env.respondOk = false
+    FakeKit.press(button("Pass"))
+    assert.are.equal("Nrage Assistant: error:no_item", env.printed[1])
   end)
 
-  it("leaves out what was dismissed", function()
-    assert.are.same({}, ids(buildFor("Roster").LootPopup.Pending({ own = true })))
+  it("moves the countdown while it is open and hides when the item is gone", function()
+    env.current = item("o1")
+    env.subscriber("incoming")
+    env.current = item("o1", 25)
+    env.timers[1].fn()
+    local countdown
+    for _, node in ipairs(fns.Kit.fake.nodes) do
+      if node.kind == "Label" and node.opts.style == "small" then
+        countdown = node
+      end
+    end
+    assert.are.equal("25 s left", countdown.text)
+    env.current = nil
+    env.timers[2].fn()
+    assert.is_false(env.frame.shown)
+  end)
+
+  it("stays closed once the player closes it with its button", function()
+    env.current = item("o1")
+    env.subscriber("incoming")
+    env.opts.onClose()
+    assert.is_false(env.frame.shown)
+    env.subscriber("incoming")
+    assert.are.equal(1, env.frames)
+  end)
+
+  it("does nothing when the module is off or the addon is not active", function()
+    env.current = item("o1")
+    fns.modules = {
+      IsEnabled = function()
+        return false
+      end,
+    }
+    env.subscriber("incoming")
+    assert.are.equal(0, env.frames)
+    fns.modules = nil
+    fns.active = false
+    env.subscriber("incoming")
+    assert.are.equal(0, env.frames)
+  end)
+
+  it("shows nothing without a controller", function()
+    env.current = item("o1")
+    fns.lootSession.State = nil
+    fns.lootSession = nil
+    FramePopup.Refresh()
+    assert.are.equal(0, env.frames)
+  end)
+
+  it("does not answer without a controller", function()
+    env.current = item("o1")
+    env.subscriber("incoming")
+    local node = button("Main Spec")
+    fns.lootSession = nil
+    FakeKit.press(node)
+    assert.are.same({}, env.responded)
   end)
 end)

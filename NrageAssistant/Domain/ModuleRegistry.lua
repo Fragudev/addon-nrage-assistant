@@ -10,7 +10,7 @@ local ModuleRegistry = {}
 local MODULES = {
   { id = "professions", tabs = { "professions" }, steps = { "recipes" }, requires = {} },
   { id = "raid", tabs = { "events", "ready", "raid", "rules", "roster" }, steps = {}, requires = {} },
-  { id = "loot", tabs = { "loot" }, steps = { "lootPopup", "votingFrame", "bossLoot" }, requires = { "raid" } },
+  { id = "loot", tabs = { "loot" }, steps = { "bossLoot" }, requires = { "raid" } },
   { id = "pvp", tabs = { "pvp", "pvpadmin" }, steps = { "pvp", "pvpSeason" }, requires = {} },
   { id = "intel", tabs = {}, steps = { "intel" }, requires = { "pvp" } },
   { id = "groups", tabs = { "groups" }, steps = { "lfg" }, requires = {} },

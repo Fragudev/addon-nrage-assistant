@@ -1,7 +1,7 @@
 # Nrage Assistant
 
 Guild coordination and raid readiness for **Nrage** (Alliance, PvP ruleset) on **World of Warcraft: Forever**. Raid
-events, raid checks, loot council, PvP seasons, enemy Intel, a guild map, groups and guild announcements, in
+events, raid checks, soft-reserve loot, PvP seasons, enemy Intel, a guild map, groups and guild announcements, in
 one window.
 
 > **Nrage only.** The addon disables itself for any character outside Nrage, so it does nothing on other guilds or
@@ -52,9 +52,13 @@ counted as met (`1/3 met, 2 unknown`). Available to ranks Raider and above.
 
 #### Loot
 
-A loot council per roster. When a session opens, a **popup** asks you to put yourself forward (main spec, off spec or
-other) or to pass. Leaders vote and award from the Loot tab, and every closed session keeps its reason as the minutes.
-Ranks Raider and above can apply, and a Raider follows the sessions read-only.
+Soft reserve, 2 +1, per roster. Each player reserves two items from the roster's item list and declares a main role
+(tank, heal or dps). Reserved items are rolled for first, then unreserved items go to Main Spec and Off Spec. Reservations
+carry a +30 bonus for each attended week without winning, and the +1 count settles ties between Main Spec players.
+
+A **popup** asks you to take or pass on hard-reserved items, to pass on an item you did not reserve, or to answer Main
+Spec, Off Spec or Pass. Type `/roll` when asked. Officers confirm every award, and every award, undo and adjustment is
+kept in the roster's public history with its reason.
 
 ### Professions
 

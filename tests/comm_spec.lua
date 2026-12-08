@@ -19,12 +19,12 @@ local function load_addon()
     "Domain/AnnouncementModel",
     "Domain/AnnouncementService",
     "Domain/EventService",
-    "Domain/LootModel",
-    "Domain/LootService",
     "Domain/BlacklistService",
     "Domain/IntelModel",
     "Domain/GuildKosService",
     "Domain/ReadinessRules",
+    "Domain/LootModel",
+    "Domain/LootService",
     "Sync/Codec",
     "Domain/LfgModel",
     "Sync/Protocol",
@@ -80,6 +80,10 @@ local function build_env()
     announcements = { items = {}, tombstones = {} },
     announcementChanges = {},
     announced = {},
+    loot = {},
+    lootChanges = {},
+    lootLive = {},
+    eventChanges = {},
     pvpSeason = ns.PvPSeasonSync.NewLedger(),
     seasonChanges = {},
     seasonClosed = {},
@@ -132,6 +136,16 @@ local function build_env()
     roster = env.roster,
     events = env.events,
     tombstones = env.tombstones,
+    loot = env.loot,
+    onLootChange = function(messageType)
+      env.lootChanges[#env.lootChanges + 1] = messageType
+    end,
+    onLootLive = function(messageType, sender, payload)
+      env.lootLive[#env.lootLive + 1] = { messageType, sender, payload }
+    end,
+    onEventChange = function(messageType)
+      env.eventChanges[#env.eventChanges + 1] = messageType
+    end,
     pvpStats = env.pvpStats,
     pvpResets = env.pvpResets,
     onPvPChange = function(messageType)
@@ -971,11 +985,12 @@ describe("Comm whisper guards", function()
   end)
 end)
 
-describe("Comm loot council", function()
+describe("Comm removed loot council messages", function()
   local env
 
-  local function event()
-    return {
+  before_each(function()
+    env = build_env()
+    env.events["ev-1"] = {
       eventId = "ev-1",
       title = "Molten Core",
       status = "open",
@@ -983,141 +998,25 @@ describe("Comm loot council", function()
       updatedAt = 1,
       attendance = {},
       assignments = {},
-      loot = {},
     }
-  end
-
-  local function session_text(id, overrides)
-    local payload = {
-      eventId = "ev-1",
-      sessionId = "s-1",
-      rev = 1,
-      updatedAt = 10,
-      itemId = 19019,
-      itemName = "Thunderfury",
-      status = "open",
-    }
-    for k, v in pairs(overrides or {}) do
-      payload[k] = v
-    end
-    return env.wire("LOOT_SESSION", payload, id)
-  end
-
-  before_each(function()
-    env = build_env()
-    env.events["ev-1"] = event()
     env.roles["Boss-Realm"] = "officer"
-    env.roles["Ann-Realm"] = "roster"
   end)
 
-  it("applies a session opened by the council, as that sender", function()
-    assert.is_true(env.comm:HandleMessage(session_text("m-1"), "Boss-Realm", "GUILD"))
-    local session = env.events["ev-1"].loot["s-1"]
-    assert.are.equal("Thunderfury", session.itemName)
-    assert.are.equal("Boss-Realm", session.updatedBy)
-  end)
-
-  it("refuses a session from a member or from someone the roster does not know", function()
-    assert.are.equal("forbidden", select(2, env.comm:HandleMessage(session_text("m-1"), "Ann-Realm", "GUILD")))
-    assert.are.equal("unknown_sender", select(2, env.comm:HandleMessage(session_text("m-2"), "Nobody-Realm", "GUILD")))
-    assert.is_nil(next(env.events["ev-1"].loot))
-  end)
-
-  it("sends local loot changes as keyed messages that another client accepts", function()
-    local session = {
-      sessionId = "s-1",
-      rev = 1,
-      updatedAt = 10,
-      itemId = 19019,
-      itemName = "Thunderfury",
-      status = "open",
-    }
-    local candidate = { spec = "Fury", need = "main", rev = 1, updatedAt = 11 }
-    local vote = { target = "Ann-Realm", rev = 1, updatedAt = 12 }
-    local awarded = {
-      sessionId = "s-1",
-      rev = 2,
-      updatedAt = 13,
-      itemId = 19019,
-      itemName = "Thunderfury",
-      status = "closed",
-      award = { characterKey = "Ann-Realm", reason = "Highest need" },
-    }
-
-    assert.is_true(env.comm:SendLootSession("ev-1", session))
-    assert.is_true(env.comm:SendLootCandidate("ev-1", "s-1", candidate))
-    assert.is_true(env.comm:SendLootVote("ev-1", "s-1", vote))
-    assert.is_true(env.comm:SendLootAward("ev-1", awarded))
-    assert.are.equal(4, #env.sent)
-
-    -- The same four messages, received from the people who would really have sent them.
-    local receiver = build_env()
-    receiver.events["ev-1"] = event()
-    receiver.roles["Boss-Realm"] = "officer"
-    receiver.roles["Ann-Realm"] = "roster"
-    assert.is_true(receiver.comm:HandleMessage(env.sent[1], "Boss-Realm", "GUILD"))
-    assert.is_true(receiver.comm:HandleMessage(env.sent[2], "Ann-Realm", "GUILD"))
-    assert.is_true(receiver.comm:HandleMessage(env.sent[3], "Boss-Realm", "GUILD"))
-    assert.is_true(receiver.comm:HandleMessage(env.sent[4], "Boss-Realm", "GUILD"))
-
-    local stored = receiver.events["ev-1"].loot["s-1"]
-    assert.are.equal("closed", stored.status)
-    assert.are.equal("Ann-Realm", stored.award.characterKey)
-    assert.are.equal("Fury", stored.candidates["Ann-Realm"].spec)
-    assert.are.equal("Ann-Realm", stored.votes["Boss-Realm"].target)
-  end)
-
-  it("does not send an award for a session that has none", function()
-    local ok, reason = env.comm:SendLootAward("ev-1", { sessionId = "s-1" })
-    assert.is_false(ok)
-    assert.are.equal("no_award", reason)
-    assert.are.equal(0, #env.sent)
-  end)
-
-  it("replaces a queued vote of the same session during a lockdown", function()
-    env.locked = true
-    env.comm:SendLootVote("ev-1", "s-1", { target = "Ann-Realm", rev = 1, updatedAt = 10 })
-    env.comm:SendLootVote("ev-1", "s-1", { target = "Bob-Realm", rev = 2, updatedAt = 11 })
-    env.comm:SendLootCandidate("ev-1", "s-1", { spec = "Fury", need = "main", rev = 1, updatedAt = 10 })
-    assert.are.equal(2, env.queue:Pending())
-  end)
-
-  it("gives a late joiner the awards and open sessions of a leader's snapshot", function()
-    local leader = build_env()
-    leader.ownRole = "rl"
-    leader.events["ev-1"] = event()
-    leader.events["ev-1"].loot = {
-      ["s-1"] = {
-        sessionId = "s-1",
-        itemId = 19019,
-        itemName = "Thunderfury",
-        status = "closed",
-        rev = 2,
-        updatedAt = 20,
-        candidates = { ["Ann-Realm"] = { spec = "Fury", need = "main", rev = 1, updatedAt = 10 } },
-        votes = { ["Boss-Realm"] = { target = "Ann-Realm", rev = 1, updatedAt = 11 } },
-        award = { characterKey = "Ann-Realm", reason = "Highest need", awardedBy = "Boss-Realm", at = 20 },
-      },
-      ["s-2"] = {
-        sessionId = "s-2",
-        itemId = 2,
-        itemName = "Other",
-        status = "open",
-        rev = 1,
-        updatedAt = 30,
-        candidates = {},
-        votes = {},
-      },
-    }
-    assert.is_true(leader.comm:SendSnapshot("Joiner-Realm"))
-
-    env.roles["Lead-Realm"] = "gm"
-    assert.is_true(env.comm:HandleMessage(leader.sent[1], "Lead-Realm", "WHISPER"))
-    local loot = env.events["ev-1"].loot
-    assert.are.equal("Ann-Realm", loot["s-1"].award.characterKey)
-    assert.are.equal("Highest need", loot["s-1"].award.reason)
-    assert.are.equal("open", loot["s-2"].status)
-    assert.is_nil(next(loot["s-1"].candidates))
+  it("silently drops the loot messages of an older client as unknown types", function()
+    for _, case in ipairs({
+      { "LOOT_SESSION", { eventId = "ev-1", sessionId = "s-1", rev = 1, updatedAt = 10, itemId = 1, itemName = "X" } },
+      { "LOOT_CANDIDATE", { eventId = "ev-1", sessionId = "s-1", rev = 1, updatedAt = 10, spec = "Fury" } },
+      { "LOOT_VOTE", { eventId = "ev-1", sessionId = "s-1", rev = 1, updatedAt = 10, target = "Ann-Realm" } },
+      { "LOOT_AWARD", { eventId = "ev-1", sessionId = "s-1", rev = 2, updatedAt = 10, characterKey = "Ann-Realm" } },
+    }) do
+      local ok, reason = true, nil
+      assert.has_no.errors(function()
+        ok, reason = env.comm:HandleMessage(env.wire(case[1], case[2], "l-1"), "Boss-Realm", "GUILD")
+      end)
+      assert.is_false(ok, case[1])
+      assert.are.equal("unknown_type", reason, case[1])
+    end
+    assert.is_nil(env.events["ev-1"].loot)
   end)
 end)
 
@@ -1136,31 +1035,11 @@ describe("Comm sender names", function()
     env.roles["Black Coffee"] = "officer"
   end)
 
-  local function session_text()
-    return env.wire("LOOT_SESSION", {
-      eventId = "ev-1",
-      sessionId = "s-1",
-      rev = 1,
-      updatedAt = 10,
-      itemId = 1,
-      itemName = "X",
-      status = "open",
-    }, "m-1")
-  end
-
   it("reads a sender delivered with the realm as the roster's name, and applies their rank", function()
-    env.events["ev-1"] = {
-      eventId = "ev-1",
-      title = "Raid",
-      status = "open",
-      rev = 1,
-      updatedAt = 1,
-      attendance = {},
-      assignments = {},
-      loot = {},
-    }
-    assert.is_true(env.comm:HandleMessage(session_text(), "Black Coffee-ClassicBetaPvP", "GUILD"))
-    assert.are.equal("Black Coffee", env.events["ev-1"].loot["s-1"].updatedBy)
+    env.roles["Black Coffee"] = "gm"
+    local event = env.wire("EVENT_UPSERT", { eventId = "ev-1", rev = 1, updatedAt = 10, title = "Raid" }, "m-1")
+    assert.is_true(env.comm:HandleMessage(event, "Black Coffee-ClassicBetaPvP", "GUILD"))
+    assert.are.equal("Black Coffee", env.events["ev-1"].updatedBy)
   end)
 
   it("recognises its own message whatever way the client writes the name", function()
@@ -1191,57 +1070,6 @@ describe("Comm sender names", function()
   it("does not record anything for a missing sender", function()
     env.comm:HandleMessage(env.wire("HELLO", { version = "0.1.0" }), nil, "GUILD")
     assert.are.equal(0, #env.comm.recentSenders)
-  end)
-end)
-
-describe("Comm loot change notification", function()
-  local env, changes
-
-  before_each(function()
-    env = build_env()
-    env.roles["Council-Realm"] = "officer"
-    env.roles["Lead-Realm"] = "rl"
-    env.roles["Raider-Realm"] = "roster"
-    env.events["ev-1"] = {
-      eventId = "ev-1",
-      title = "Raid",
-      status = "open",
-      rev = 1,
-      updatedAt = 1,
-      attendance = {},
-      assignments = {},
-      loot = {},
-    }
-    changes = {}
-    env.comm.onLootChange = function(messageType)
-      changes[#changes + 1] = messageType
-    end
-  end)
-
-  local function session_text(id)
-    return env.wire("LOOT_SESSION", {
-      eventId = "ev-1",
-      sessionId = "s1",
-      rev = 1,
-      updatedAt = 10,
-      itemId = 19019,
-      itemName = "Thunderfury",
-      status = "open",
-    }, id)
-  end
-
-  it("tells the window when a loot session is applied", function()
-    assert.is_true(env.comm:HandleMessage(session_text("m-1"), "Council-Realm", "GUILD"))
-    assert.are.same({ "LOOT_SESSION" }, changes)
-    assert.is_truthy(env.events["ev-1"].loot.s1)
-  end)
-
-  it("says nothing when the message is refused, and nothing for other kinds of message", function()
-    assert.is_false(env.comm:HandleMessage(session_text("m-1"), "Raider-Realm", "GUILD"))
-    local event =
-      env.wire("EVENT_UPSERT", { eventId = "ev-2", rosterId = "r1", rev = 1, updatedAt = 10, title = "Other" }, "m-2")
-    assert.is_true(env.comm:HandleMessage(event, "Lead-Realm", "GUILD"))
-    assert.are.same({}, changes)
   end)
 end)
 
@@ -3337,6 +3165,228 @@ describe("Comm announcements", function()
       assert.is_true(leader.comm:SendSnapshot("Joiner-Realm"))
       assert.is_true(joiner.comm:HandleMessage(leader.sent[1], "Lead-Realm", "WHISPER"))
       assert.are.equal("Lead-Realm", joiner.announcements.items["a-1"].author)
+    end)
+  end)
+end)
+
+describe("Comm soft reserve loot", function()
+  local env
+  local R = "r1"
+
+  before_each(function()
+    env = build_env()
+    env.roles["Boss-Realm"] = "officer"
+    env.roles["Ann-Realm"] = "roster"
+    env.roles["Rando-Realm"] = "member"
+  end)
+
+  local function catalog(rev)
+    return { rosterId = R, itemId = 10, itemName = "Thunderfury", rev = rev or 1, updatedAt = 100 }
+  end
+
+  it("stores a record from a member who may send it, and tells onLootChange and nobody else", function()
+    assert.is_true(env.comm:HandleMessage(env.wire("SR_CATALOG", catalog()), "Boss-Realm", "GUILD"))
+    assert.are.equal("Thunderfury", env.loot[R].catalog[10].itemName)
+    assert.are.equal("Boss-Realm", env.loot[R].catalog[10].updatedBy)
+    assert.are.same({ "SR_CATALOG" }, env.lootChanges)
+    assert.are.same({}, env.eventChanges)
+  end)
+
+  it("keeps working for the raid operations next to it", function()
+    env.roles["Lead-Realm"] = "rl"
+    local event = { eventId = "ev-1", rev = 1, updatedAt = 10, title = "Molten Core", rosterId = R }
+    assert.is_true(env.comm:HandleMessage(env.wire("EVENT_UPSERT", event, "e1"), "Lead-Realm", "GUILD"))
+    assert.are.same({ "EVENT_UPSERT" }, env.eventChanges)
+    assert.are.same({}, env.lootChanges)
+  end)
+
+  it("drops a record from somebody who may not send it, or that nobody knows", function()
+    local ok, reason = env.comm:HandleMessage(env.wire("SR_CATALOG", catalog(), "a"), "Rando-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("forbidden", reason)
+    ok, reason = env.comm:HandleMessage(env.wire("SR_CATALOG", catalog(), "b"), "Stranger-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("unknown_sender", reason)
+    assert.are.same({}, env.lootChanges)
+    assert.is_nil(next(env.loot))
+  end)
+
+  it("refuses a record for another roster from a raid leader of this one", function()
+    env.roles["Lead-Realm"] = "rl"
+    local payload = catalog()
+    payload.rosterId = "r2"
+    local ok, reason = env.comm:HandleMessage(env.wire("SR_CATALOG", payload), "Lead-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("other_roster", reason)
+  end)
+
+  it("hands the live messages to onLootLive without storing them", function()
+    local item = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, itemName = "Thunderfury" }
+    local response = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, response = "ms" }
+    assert.is_true(env.comm:HandleMessage(env.wire("SR_ITEM", item, "i"), "Boss-Realm", "GUILD"))
+    assert.is_true(env.comm:HandleMessage(env.wire("SR_RESPONSE", response, "r"), "Ann-Realm", "GUILD"))
+    assert.are.equal("SR_ITEM", env.lootLive[1][1])
+    assert.are.equal("Boss-Realm", env.lootLive[1][2])
+    assert.are.equal("SR_RESPONSE", env.lootLive[2][1])
+    assert.are.equal("Ann-Realm", env.lootLive[2][2])
+    assert.are.same({}, env.lootChanges)
+    assert.are.same({}, env.eventChanges)
+    assert.is_nil(next(env.loot))
+  end)
+
+  it("drops the live messages of somebody without the right", function()
+    local item = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, itemName = "Thunderfury" }
+    local ok, reason = env.comm:HandleMessage(env.wire("SR_ITEM", item), "Ann-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("forbidden", reason)
+    assert.are.same({}, env.lootLive)
+  end)
+
+  it("sends each record as a message the protocol accepts, keyed so a newer one replaces a waiting one", function()
+    local author = build_env()
+    local ctx = {
+      loot = author.loot,
+      tombstones = author.tombstones,
+      role = "officer",
+      actor = "Me-Realm",
+      rosterId = R,
+      week = 5,
+      now = function()
+        return 100
+      end,
+      newId = function()
+        return "id-" .. #author.sent
+      end,
+    }
+    local item = assert(ns.LootService.AddCatalogItem(ctx, R, { itemId = 10, itemName = "Thunderfury" }))
+    local reserve = assert(ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 10 } }))
+    local hard = assert(ns.LootService.SetHardReserve(ctx, R, { itemId = 11, role = "tank" }))
+    local season = assert(ns.LootService.SetSeasonStart(ctx, R, 3))
+    local session = assert(ns.LootService.OpenSession(ctx, R, { attendees = { "Ann-Realm" } }))
+    local award = assert(ns.LootService.RecordAward(ctx, R, {
+      sessionId = session.sessionId,
+      itemId = 10,
+      winner = "Ann-Realm",
+      tier = "sr",
+      snapshot = { stage = "sr", proposed = "Ann-Realm", candidates = {} },
+    }))
+    local adjustment = assert(ns.LootService.Adjust(ctx, R, "Ann-Realm", 1, "late"))
+    assert(ns.LootService.UndoAward(ctx, R, award.awardId, "wrong"))
+    assert(ns.LootService.RemoveCatalogItem(ctx, R, 10))
+    assert(ns.LootService.RemoveHardReserve(ctx, R, 11))
+
+    local comm = author.comm
+    assert.is_true(comm:SendLootCatalog(R, 10, item))
+    assert.is_true(comm:SendLootReserve(R, "Ann-Realm", reserve))
+    assert.is_true(comm:SendLootHard(R, 11, hard))
+    assert.is_true(comm:SendLootSeason(R, season))
+    assert.is_true(comm:SendLootSession(R, session))
+    assert.is_true(comm:SendLootAward(R, award))
+    assert.is_true(comm:SendLootAdjust(R, adjustment))
+    assert.is_true(comm:SendLootUndo(R, award))
+    assert.is_true(comm:SendLootCatalogDelete(R, 10))
+    assert.is_true(comm:SendLootHardDelete(R, 11))
+    assert.is_true(comm:SendLootItem(R, session.sessionId, "o1", 10, "Thunderfury"))
+    assert.is_true(comm:SendLootResponse(R, session.sessionId, "o1", 10, "ms"))
+
+    local types = {}
+    for _, text in ipairs(author.sent) do
+      local message = assert(Protocol.Validate(author.codec:Decode(text)))
+      types[#types + 1] = message.t
+    end
+    assert.are.same({
+      "SR_CATALOG",
+      "SR_RESERVE",
+      "SR_HARD",
+      "SR_SEASON",
+      "SR_SESSION",
+      "SR_AWARD",
+      "SR_ADJUST",
+      "SR_UNDO",
+      "SR_CATALOG",
+      "SR_HARD",
+      "SR_ITEM",
+      "SR_RESPONSE",
+    }, types)
+  end)
+
+  it("does not send an undo of an award that was not undone, nor a removal that left no tombstone", function()
+    local award = { awardId = "a1", rev = 1, updatedAt = 1 }
+    assert.are.same({ false, "not_undone" }, { env.comm:SendLootUndo(R, award) })
+    assert.are.same({ false, "no_tombstone" }, { env.comm:SendLootCatalogDelete(R, 10) })
+    assert.are.same({ false, "no_tombstone" }, { env.comm:SendLootHardDelete(R, 10) })
+    assert.are.equal(0, #env.sent)
+  end)
+
+  it("does not queue a live message during a lockdown", function()
+    env.locked = true
+    local ok = env.comm:SendLootItem(R, "s1", "o1", 10, "Thunderfury")
+    assert.is_not_true(ok and #env.sent > 0)
+  end)
+
+  describe("in a snapshot", function()
+    local leader
+
+    before_each(function()
+      leader = build_env()
+      leader.ownRole = "officer"
+      env.roles["Lead-Realm"] = "officer"
+      local ctx = {
+        loot = leader.loot,
+        tombstones = leader.tombstones,
+        role = "officer",
+        actor = "Lead-Realm",
+        rosterId = R,
+        week = 5,
+        now = function()
+          return 100
+        end,
+        newId = function()
+          return "id-1"
+        end,
+      }
+      assert(ns.LootService.AddCatalogItem(ctx, R, { itemId = 10, itemName = "Thunderfury" }))
+      assert(ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 10 }, role = "dps" }))
+      assert(ns.LootService.SetSeasonStart(ctx, R, 3))
+    end)
+
+    it("gives a late joiner the loot records, and tells onLootChange once", function()
+      assert.is_true(leader.comm:SendSnapshot("Joiner-Realm"))
+      assert.is_true(env.comm:HandleMessage(leader.sent[1], "Lead-Realm", "WHISPER"))
+      assert.are.equal("Thunderfury", env.loot[R].catalog[10].itemName)
+      assert.are.same({ 10 }, env.loot[R].reserves["Ann-Realm"].items)
+      assert.are.equal("dps", env.loot[R].reserves["Ann-Realm"].role)
+      assert.are.equal(3, env.loot[R].season.startWeek)
+      assert.are.same({ "SYNC_DATA" }, env.lootChanges)
+    end)
+
+    it("applies them under the role and the roster of the sender of the snapshot", function()
+      env.rosters.r2 = { id = "r2", name = "Alts", rev = 1, updatedAt = 1 }
+      env.members["Lead-Realm"] = { role = "rl", rosterId = "r2" }
+      env.roles["Lead-Realm"] = "rl"
+      assert.is_true(leader.comm:SendSnapshot("Joiner-Realm"))
+      assert.is_true(env.comm:HandleMessage(leader.sent[1], "Lead-Realm", "WHISPER"))
+      -- a raid leader of another roster cannot bring in the loot of this one
+      assert.is_nil(next(env.loot))
+      assert.are.same({}, env.lootChanges)
+    end)
+
+    it("sends no loot when the client keeps none", function()
+      local plain = build_env()
+      plain.ownRole = "officer"
+      plain.events["ev-1"] = {
+        eventId = "ev-1",
+        title = "Molten Core",
+        status = "open",
+        rev = 1,
+        updatedAt = 1,
+        attendance = {},
+        assignments = {},
+      }
+      assert.is_true(plain.comm:SendSnapshot("Joiner-Realm"))
+      assert.is_true(env.comm:HandleMessage(plain.sent[1], "Lead-Realm", "WHISPER"))
+      assert.is_nil(next(env.loot))
+      assert.are.same({}, env.lootChanges)
     end)
   end)
 end)

@@ -13,6 +13,7 @@ globals = {
 
 -- WoW client API used by the addon. Extend as new APIs are adopted.
 read_globals = {
+  "RANDOM_ROLL_RESULT",
   "MinimapCluster",
   "TargetFrame",
   "Menu",

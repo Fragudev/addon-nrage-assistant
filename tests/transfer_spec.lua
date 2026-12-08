@@ -17,12 +17,12 @@ local function load_modules()
     "Domain/AnnouncementModel",
     "Domain/AnnouncementService",
     "Domain/EventService",
-    "Domain/LootModel",
-    "Domain/LootService",
     "Domain/BlacklistService",
     "Domain/IntelModel",
     "Domain/GuildKosService",
     "Domain/ReadinessRules",
+    "Domain/LootModel",
+    "Domain/LootService",
     "Sync/Protocol",
     "Sync/SyncRules",
     "Sync/EventSync",
@@ -470,166 +470,24 @@ describe("Transfer sign-ups in a snapshot", function()
   end)
 end)
 
-describe("Transfer with loot sessions", function()
-  local LootService = ns.LootService
-  local ITEM = { itemId = 19019, itemName = "Thunderfury" }
-
-  -- One event with an awarded session (with a candidate and a vote) and an open one.
-  local function with_loot()
-    local source = store()
-    local event = assert(EventService.Create(source.ctx("rl"), { title = "Molten Core" }))
-    local admin = source.ctx("gm")
-    local awarded = assert(LootService.OpenSession(admin, event.eventId, ITEM))
-    local ann = source.ctx("roster")
-    ann.actor = "Ann-Realm"
-    assert(LootService.Register(ann, event.eventId, awarded.sessionId, { spec = "Fury", need = "main" }))
-    assert(LootService.Vote(admin, event.eventId, awarded.sessionId, "Ann-Realm"))
-    assert(LootService.Award(admin, event.eventId, awarded.sessionId, "Ann-Realm", "Highest need"))
-    local open = assert(LootService.OpenSession(admin, event.eventId, { itemId = 2, itemName = "Other" }))
-    return source, event, awarded, open
-  end
-
-  it("exports awards and open sessions, and an admin imports them", function()
-    local source, event, awarded, open = with_loot()
-    local text = assert(Transfer.Export(libs, source.events, source.tombstones))
-
+describe("Transfer with items of the removed loot council", function()
+  it("skips them as unsupported and applies the rest", function()
     local target = store()
-    local summary = assert(import_into(target, text, "gm"))
-    assert.are.equal(summary.total, summary.applied)
-
-    local loot = target.events[event.eventId].loot
-    assert.are.equal("closed", loot[awarded.sessionId].status)
-    assert.are.equal("Ann-Realm", loot[awarded.sessionId].award.characterKey)
-    assert.are.equal("Highest need", loot[awarded.sessionId].award.reason)
-    assert.are.equal("Thunderfury", loot[awarded.sessionId].itemName)
-    assert.are.equal("open", loot[open.sessionId].status)
-  end)
-
-  it("leaves candidates and votes out, because they cannot be re-attributed", function()
-    local source, event, awarded = with_loot()
-    local target = store()
-    assert(import_into(target, assert(Transfer.Export(libs, source.events, source.tombstones)), "gm"))
-    local imported = target.events[event.eventId].loot[awarded.sessionId]
-    assert.are.same({}, imported.candidates)
-    assert.are.same({}, imported.votes)
-  end)
-
-  it("lets a raid leader import the events, the awards and the sessions: loot_manage is theirs too", function()
-    local source, event, awarded = with_loot()
-    local target = store()
-    local summary = assert(import_into(target, assert(Transfer.Export(libs, source.events, source.tombstones)), "rl"))
-    assert.is_nil(summary.skipped.forbidden)
-    assert.is_truthy(target.events[event.eventId])
-    assert.is_truthy(target.events[event.eventId].loot[awarded.sessionId].award)
-  end)
-
-  it("refuses an import from a roster player, a member and an alter", function()
-    local source = with_loot()
-    local text = assert(Transfer.Export(libs, source.events, source.tombstones))
-    for _, role in ipairs({ "roster", "member", "alter" }) do
-      local result, reason = import_into(store(), text, role)
-      assert.is_nil(result, role)
-      assert.are.equal("forbidden", reason, role)
-    end
-  end)
-
-  describe("the awarder of a relayed award", function()
-    local function award_item(source)
-      local snapshot = Transfer.BuildSnapshot(source.events, source.tombstones, 5)
-      for _, item in ipairs(snapshot) do
-        if item.t == "LOOT_AWARD" then
-          return item, snapshot
-        end
-      end
-    end
-
-    local function receiver(roleOf)
-      local target = store()
-      return target,
-        {
-          events = target.events,
-          tombstones = target.tombstones,
-          now = target.ctx().now,
-          roleOf = roleOf,
-          rosterOf = function()
-            return "r1"
-          end,
-        }
-    end
-
-    it("travels with the item of the snapshot and is kept when the receiver knows them as a loot manager", function()
-      local source, event, awarded = with_loot()
-      local item, snapshot = award_item(source)
-      assert.are.equal("Leader-Realm", item.awardedBy)
-      local target, ctx = receiver(function(name)
-        return name == "Leader-Realm" and "rl" or "gm"
-      end)
-      Transfer.ApplyItems(snapshot, ctx, "Boss-Realm", "gm")
-      assert.are.equal("Leader-Realm", target.events[event.eventId].loot[awarded.sessionId].award.awardedBy)
-    end)
-
-    it(
-      "falls back to the sender for an older snapshot, an unknown awarder or a member who cannot manage loot",
-      function()
-        local source, event, awarded = with_loot()
-        local item, snapshot = award_item(source)
-        local function awarder_with(roleOf, edit)
-          local target, ctx = receiver(roleOf)
-          local copy = {}
-          for index, entry in ipairs(snapshot) do
-            copy[index] = entry == item and { t = entry.t, p = entry.p, awardedBy = edit(entry.awardedBy) } or entry
-          end
-          Transfer.ApplyItems(copy, ctx, "Boss-Realm", "gm")
-          return target.events[event.eventId].loot[awarded.sessionId].award.awardedBy
-        end
-        local function manager()
-          return "gm"
-        end
-        local function keep(by)
-          return by
-        end
-        assert.are.equal(
-          "Boss-Realm",
-          awarder_with(manager, function()
-            return nil
-          end)
-        )
-        assert.are.equal(
-          "Boss-Realm",
-          awarder_with(manager, function()
-            return "|cffff0000Nobody"
-          end)
-        )
-        assert.are.equal(
-          "Boss-Realm",
-          awarder_with(function(name)
-            return name == "Leader-Realm" and "member" or "gm"
-          end, keep)
-        )
-        assert.are.equal(
-          "Boss-Realm",
-          awarder_with(function(name)
-            if name ~= "Leader-Realm" then
-              return "gm"
-            end
-          end, keep)
-        )
-        -- No guild roster (a text import): the item cannot be checked, so the importer stays the awarder.
-        assert.are.equal("Boss-Realm", awarder_with(nil, keep))
-      end
-    )
-  end)
-
-  it("puts an event's loot in its snapshot", function()
-    local source = with_loot()
-    local snapshot = Transfer.BuildSnapshot(source.events, source.tombstones, 5)
-    local types = {}
-    for _, item in ipairs(snapshot) do
-      types[item.t] = (types[item.t] or 0) + 1
-    end
-    assert.are.equal(1, types.EVENT_UPSERT)
-    assert.are.equal(1, types.LOOT_AWARD)
-    assert.are.equal(1, types.LOOT_SESSION)
+    local ctx = {
+      events = target.events,
+      tombstones = target.tombstones,
+      now = target.ctx().now,
+      rosterOf = function()
+        return "r1"
+      end,
+    }
+    local items = {
+      { t = "LOOT_SESSION", p = { eventId = "e1", sessionId = "s1", rev = 1, updatedAt = 1 } },
+      { t = "LOOT_AWARD", p = { eventId = "e1", sessionId = "s1", rev = 1, updatedAt = 1 } },
+    }
+    local summary = Transfer.ApplyItems(items, ctx, "import", "gm")
+    assert.are.equal(0, summary.applied)
+    assert.are.equal(2, summary.skipped.unsupported)
   end)
 end)
 
@@ -1072,6 +930,203 @@ describe("Transfer guild Kill On Sight items in a snapshot", function()
   it("keeps the list out of the text export", function()
     for _, item in ipairs(Transfer.BuildItems({}, source().tombstones)) do
       assert.is_false(item.t == "KOS_UPSERT" or item.t == "KOS_DELETE")
+    end
+  end)
+end)
+
+describe("Transfer loot records", function()
+  local R = "r1"
+
+  -- BuildSnapshot with only the events and the loot parts: the ones in between are for other data.
+  local function loot_snapshot(events, tombstones, loot, maxLoot)
+    -- pvp, blacklist, readiness rules, rosters, Kill On Sight, rank map, announcements and the clock: none here
+    return Transfer.BuildSnapshot(
+      events,
+      tombstones,
+      5,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      nil,
+      loot,
+      maxLoot
+    )
+  end
+
+  -- A client with a populated roster: catalog, hard reserve, season, a reservation, a closed session with an award, an
+  -- undone award and an adjustment.
+  local function loot_source()
+    local s = store()
+    s.loot = {}
+    local ctx = s.ctx("officer")
+    ctx.loot, ctx.week = s.loot, 5
+    assert(ns.LootService.AddCatalogItem(ctx, R, { itemId = 10, itemName = "Thunderfury" }))
+    assert(ns.LootService.AddCatalogItem(ctx, R, { itemId = 11, itemName = "Sulfuras" }))
+    assert(ns.LootService.SetHardReserve(ctx, R, { itemId = 12, role = "tank" }))
+    assert(ns.LootService.SetSeasonStart(ctx, R, 4))
+    assert(ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 10, 11 }, role = "dps" }))
+    local session = assert(ns.LootService.OpenSession(ctx, R, { attendees = { "Ann-Realm", "Bob-Realm" } }))
+    local snapshot = { stage = "ms", proposed = "Bob-Realm", candidates = { { player = "Bob-Realm", roll = 70 } } }
+    local award = assert(ns.LootService.RecordAward(ctx, R, {
+      sessionId = session.sessionId,
+      itemId = 11,
+      winner = "Bob-Realm",
+      tier = "ms",
+      snapshot = snapshot,
+    }))
+    local undone = assert(ns.LootService.RecordAward(ctx, R, {
+      sessionId = session.sessionId,
+      itemId = 10,
+      winner = "Ann-Realm",
+      tier = "sr",
+      snapshot = { stage = "sr", proposed = "Ann-Realm", candidates = {} },
+    }))
+    assert(ns.LootService.UndoAward(ctx, R, undone.awardId, "wrong player"))
+    assert(ns.LootService.CloseSession(ctx, R, session.sessionId))
+    assert(ns.LootService.Adjust(ctx, R, "Bob-Realm", 1, "late"))
+    assert(ns.LootService.AddCatalogItem(ctx, R, { itemId = 13, itemName = "Gone" }))
+    assert(ns.LootService.RemoveCatalogItem(ctx, R, 13))
+    return s, award, undone
+  end
+
+  local function target_ctx(target)
+    return {
+      events = target.events,
+      tombstones = target.tombstones,
+      loot = target.loot,
+      now = target.ctx().now,
+      rosterOf = function()
+        return R
+      end,
+    }
+  end
+
+  local function assert_copy(source, copy, award, undone)
+    local original, held = source.loot[R], copy.loot[R]
+    assert.are.equal(4, held.season.startWeek)
+    assert.are.equal("Thunderfury", held.catalog[10].itemName)
+    assert.is_nil(held.catalog[13])
+    assert.is_truthy(copy.tombstones["LC:r1:13"])
+    assert.are.equal("tank", held.hard[12].role)
+    assert.are.same(original.reserves["Ann-Realm"].items, held.reserves["Ann-Realm"].items)
+    assert.are.equal("dps", held.reserves["Ann-Realm"].role)
+    assert.are.equal("ms", held.awards[award.awardId].tier)
+    assert.are.equal(70, held.awards[award.awardId].snapshot.candidates[1].roll)
+    assert.are.equal("wrong player", held.awards[undone.awardId].undone)
+    -- the +1 of the main spec win and the manual one
+    assert.are.equal(2, ns.LootService.PlusOnes(held, "Bob-Realm", 5))
+    assert.are.equal(ns.LootService.PlusOnes(original, "Bob-Realm", 5), ns.LootService.PlusOnes(held, "Bob-Realm", 5))
+    for sessionId, session in pairs(original.sessions) do
+      assert.are.same(session.attendees, held.sessions[sessionId].attendees)
+      assert.is_truthy(held.sessions[sessionId].closedAt)
+    end
+  end
+
+  it("goes in a snapshot, after the events, and a late joiner applies it", function()
+    local source, award, undone = loot_source()
+    local items = loot_snapshot(source.events, source.tombstones, source.loot, 100)
+    assert.is_true(#items > 0)
+    for _, item in ipairs(items) do
+      assert.is_truthy(ns.LootSync.IsLootMessage(item.t), item.t)
+    end
+    local target = store()
+    target.loot = {}
+    local summary = Transfer.ApplyItems(items, target_ctx(target), "Lead-Realm", "officer")
+    assert.are.same({}, summary.skipped)
+    assert.are.equal(#items, summary.applied)
+    assert.are.equal(#items, summary.loot)
+    assert_copy(source, target, award, undone)
+  end)
+
+  it("carries no loot when none is given, or none is wanted", function()
+    local source = loot_source()
+    local plain = Transfer.BuildSnapshot(source.events, source.tombstones, 5)
+    assert.are.equal(#plain, #loot_snapshot(source.events, source.tombstones, source.loot, 0))
+    assert.are.equal(#plain, #loot_snapshot(source.events, source.tombstones, nil, 50))
+  end)
+
+  it("keeps to the number of records it is told, the configuration first", function()
+    local source = loot_source()
+    local items = loot_snapshot({}, {}, source.loot, 3)
+    assert.are.equal(3, #items)
+    for _, item in ipairs(items) do
+      assert.is_false(item.t == "SR_SESSION" or item.t == "SR_AWARD" or item.t == "SR_ADJUST")
+    end
+  end)
+
+  it("is applied under the role and roster of the sender: a member's snapshot brings nothing in", function()
+    local source = loot_source()
+    local items = loot_snapshot({}, source.tombstones, source.loot, 100)
+    local target = store()
+    target.loot = {}
+    local summary = Transfer.ApplyItems(items, target_ctx(target), "Fan-Realm", "member")
+    assert.are.equal(0, summary.applied)
+    assert.is_nil(next(target.loot))
+
+    local other = target_ctx(target)
+    other.rosterOf = function()
+      return "r2"
+    end
+    summary = Transfer.ApplyItems(items, other, "Lead-Realm", "rl")
+    assert.are.equal(0, summary.applied)
+    assert.is_truthy(summary.skipped.other_roster)
+    summary = Transfer.ApplyItems(items, other, "Boss-Realm", "gm")
+    assert.are.equal(#items, summary.applied)
+  end)
+
+  it("is skipped where the receiver keeps no loot (an import ctx without it)", function()
+    local source = loot_source()
+    local items = loot_snapshot({}, {}, source.loot, 100)
+    local target = store()
+    local ctx = target_ctx(target)
+    ctx.loot = nil
+    local summary = Transfer.ApplyItems(items, ctx, "Lead-Realm", "officer")
+    assert.are.equal(0, summary.applied)
+    assert.are.equal(#items, summary.skipped.unsupported)
+  end)
+
+  it("never applies the live messages of a snapshot", function()
+    local target = store()
+    target.loot = {}
+    local ctx = target_ctx(target)
+    ctx.live = function()
+      error("must not be called")
+    end
+    local items = {
+      { t = "SR_ITEM", p = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, itemName = "X" } },
+      { t = "SR_RESPONSE", p = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, response = "ms" } },
+    }
+    local summary = Transfer.ApplyItems(items, ctx, "Lead-Realm", "officer")
+    assert.are.equal(0, summary.applied)
+    assert.are.equal(2, summary.skipped.unsupported)
+  end)
+
+  it("moves through the text export and import", function()
+    local source, award, undone = loot_source()
+    local text = assert(Transfer.Export(libs, source.events, source.tombstones, source.loot))
+    local target = store()
+    target.loot = {}
+    local ctx = target_ctx(target)
+    local summary = assert(Transfer.Import(libs, text, ctx, "officer"))
+    assert.are.same({}, summary.skipped)
+    assert_copy(source, target, award, undone)
+  end)
+
+  it("leaves the text export as it was when no loot is given", function()
+    local source = loot_source()
+    local items = Transfer.BuildItems(source.events, source.tombstones)
+    for _, item in ipairs(items) do
+      assert.is_false(ns.LootSync.IsLootMessage(item.t))
     end
   end)
 end)

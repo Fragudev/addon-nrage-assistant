@@ -2,7 +2,7 @@
 
 <p align="center">
   Guild coordination and raid readiness for <b>Nrage</b> (Alliance, PvP ruleset) on <b>World of Warcraft: Forever</b>:
-  raid events, loot council, PvP seasons, enemy Intel, the guild map and groups, in one window.
+  raid events, soft-reserve loot, PvP seasons, enemy Intel, the guild map and groups, in one window.
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 <table align="center">
   <tr>
     <td align="center" width="240"><a href="#quick-start"><b>Play</b></a><br>Install the addon and open it with <code>/nrage</code>.</td>
-    <td align="center" width="240"><a href="docs/USER_GUIDE.md#what-you-can-do-by-role"><b>Lead</b></a><br>Run events, loot council and PvP seasons.</td>
+    <td align="center" width="240"><a href="docs/USER_GUIDE.md#what-you-can-do-by-role"><b>Lead</b></a><br>Run events, loot and PvP seasons.</td>
     <td align="center" width="240"><a href="#building-from-source"><b>Work on it</b></a><br>Build the addon and run the tests.</td>
   </tr>
 </table>
@@ -102,10 +102,12 @@ The addon is published on CurseForge, but it only works for Nrage:
 - **Attendance**, reusable **templates** and **reports**.
 - **Export and import** as text, to move data between characters or back it up.
 
-### Loot council
+### Loot (soft reserve 2 +1)
 
-- Sessions tied to a raid event, opened after the encounter. The roster gets the **Nrage Loot** card to answer, and
-  the council decides from the same window.
+- Per roster: players reserve two items and declare a main role. Reserved items are rolled for first; unreserved items
+  go to Main Spec and Off Spec, with the +1 count deciding between Main Spec players.
+- Loot sessions start from the raid event. Officers confirm each award, and every award, undo and +1 adjustment is kept
+  in the roster's public history with its reason.
 
 ### PvP and PvP seasons
 

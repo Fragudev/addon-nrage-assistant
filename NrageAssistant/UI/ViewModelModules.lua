@@ -18,7 +18,7 @@ ViewModel.MODULE_TEXT = ns.Locale.Table(function()
     },
     loot = {
       label = L("Loot"),
-      description = L("Loot sessions, the loot popup and the voting window, and the loot of the bosses you kill."),
+      description = L("The loot of the bosses you kill."),
     },
     pvp = {
       label = "PvP",

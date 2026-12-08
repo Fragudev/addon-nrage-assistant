@@ -72,7 +72,7 @@ local function applyEventUpsert(ctx, payload, sender, role)
     if countKeys(ctx.events) >= ns.Constants.EVENT_MAX then
       return false, "limit"
     end
-    event = { eventId = payload.eventId, attendance = {}, signups = {}, assignments = {}, loot = {} }
+    event = { eventId = payload.eventId, attendance = {}, signups = {}, assignments = {} }
     ctx.events[payload.eventId] = event
   end
 
@@ -291,7 +291,7 @@ function EventSync.IsRaidMessage(messageType)
   return APPLIERS[messageType] ~= nil
 end
 
--- Lets another module (loot council) add the messages it knows how to apply. Only meant to be
+-- Lets another module (the loot system) add the messages it knows how to apply. Only meant to be
 -- called while the addon files load.
 function EventSync.RegisterApplier(messageType, applier)
   APPLIERS[messageType] = applier
