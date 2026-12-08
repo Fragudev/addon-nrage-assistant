@@ -288,6 +288,17 @@ local MIGRATIONS = {
       settings.layer = nil
     end
   end,
+  -- v22: the loot council is gone; the sessions it kept in event.loot are deleted. The rest of the event stays.
+  [22] = function(db)
+    local events = type(db.global) == "table" and db.global.events
+    if type(events) == "table" then
+      for _, event in pairs(events) do
+        if type(event) == "table" then
+          event.loot = nil
+        end
+      end
+    end
+  end,
 }
 
 local function versionOf(db)

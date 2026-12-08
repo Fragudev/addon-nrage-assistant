@@ -40,8 +40,6 @@ Domain\PvPSeasonService.lua
 Domain\RecipeService.lua
 Domain\EventModel.lua
 Domain\EventService.lua
-Domain\LootModel.lua
-Domain\LootService.lua
 Domain\ReportService.lua
 Domain\Diagnostics.lua
 Domain\TemplateService.lua
@@ -87,7 +85,6 @@ Sync\Inbox.lua
 Sync\OutboundQueue.lua
 Sync\SyncRules.lua
 Sync\EventSync.lua
-Sync\LootSync.lua
 Sync\PvPSync.lua
 Sync\BlacklistSync.lua
 Sync\GuildKosSync.lua
@@ -148,10 +145,8 @@ UI\Tabs\Ranks.lua
 UI\Tabs\Announcements.lua
 UI\Tabs\AnnouncementsAdmin.lua
 UI\PopupFrame.lua
-UI\LootPopup.lua
 UI\LfgPopup.lua
 UI\AnnouncementPopup.lua
-UI\VotingFrame.lua
 UI\MinimapButton.lua
 UI\GroupsIcon.lua
 UI\MapPins.lua
@@ -159,7 +154,6 @@ UI\IntelWindow.lua
 UI\IntelTargetButton.lua
 UI\WorldMapToggles.lua
 Commands\RaidCommands.lua
-Commands\LootCommands.lua
 Commands\TemplateCommands.lua
 Commands\BlacklistCommands.lua
 Commands\RosterCommands.lua

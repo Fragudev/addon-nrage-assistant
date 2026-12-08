@@ -15,8 +15,6 @@ local function load_view_model(locale)
     "Domain/RecipeService",
     "Domain/EventModel",
     "Domain/EventService",
-    "Domain/LootModel",
-    "Domain/LootService",
     "Domain/BlacklistService",
     "Domain/Professions",
     "Domain/ReadinessRules",
@@ -32,7 +30,6 @@ local function load_view_model(locale)
     "UI/ViewModelGuild",
     "UI/ViewModelProfessions",
     "Commands/RaidCommands",
-    "Commands/LootCommands",
   }) do
     assert(loadfile("NrageAssistant/" .. path .. ".lua"))("NrageAssistant", ns)
     if path == "Locales/esES" and locale then
@@ -263,48 +260,6 @@ describe("ViewModel raid tab helpers", function()
   end)
 end)
 
-describe("ViewModel loot tab helpers", function()
-  it("offers opening, voting and awarding to rl, officer, cogm and gm, and nothing in the tab to the rest", function()
-    local roster = ViewModel.LootActions("roster", "r1")
-    assert.is_false(roster.apply or roster.open or roster.vote or roster.award)
-    for _, role in ipairs({ "member", "alter" }) do
-      local actions = ViewModel.LootActions(role, "r1")
-      assert.is_false(actions.apply or actions.open or actions.vote or actions.award, role)
-    end
-    for _, role in ipairs({ "rl", "officer", "cogm", "gm" }) do
-      local actions = ViewModel.LootActions(role, "r1")
-      assert.is_true(actions.open and actions.apply and actions.vote and actions.award, role)
-    end
-    assert.is_false(ViewModel.LootActions(nil).apply)
-  end)
-
-  it("limits officer and rl to the events of the own roster, and gm and cogm to none", function()
-    local own, other, guildWide = { rosterId = "r1" }, { rosterId = "r2" }, {}
-    for _, role in ipairs({ "rl", "officer" }) do
-      assert.is_true(ViewModel.LootActions(role, "r1", own).vote, role)
-      assert.is_true(ViewModel.LootActions(role, "r1", guildWide).open, role)
-      local actions = ViewModel.LootActions(role, "r1", other)
-      assert.is_false(actions.open or actions.vote or actions.award or actions.apply, role)
-      assert.is_false(ViewModel.LootActions(role, nil, own).open, role)
-    end
-    for _, role in ipairs({ "gm", "cogm" }) do
-      assert.is_true(ViewModel.LootActions(role, nil, other).award, role)
-    end
-  end)
-
-  it("offers every need the model accepts, and only those", function()
-    local ns = {}
-    for _, path in ipairs({ "Core/Constants", "Core/Validate", "Domain/LootModel" }) do
-      assert(loadfile("NrageAssistant/" .. path .. ".lua"))("NrageAssistant", ns)
-    end
-    local offered = {}
-    for _, need in ipairs(ViewModel.LOOT_NEEDS) do
-      offered[need] = true
-    end
-    assert.are.same(ns.LootModel.NEEDS, offered)
-  end)
-end)
-
 describe("ViewModel readiness tab helpers", function()
   it("offers exactly the statuses SetManual accepts", function()
     local ns = {}
@@ -440,189 +395,6 @@ describe("ViewModel.SelfTestFailures", function()
   end)
 end)
 
-describe("ViewModel loot popup helpers", function()
-  local function session(id, name, status, candidates)
-    return { sessionId = id, itemName = name, status = status or "open", candidates = candidates or {}, votes = {} }
-  end
-
-  local function events()
-    return {
-      a = {
-        eventId = "a",
-        title = "Molten Core",
-        loot = { s1 = session("s1", "Thunderfury"), s2 = session("s2", "Sulfuras") },
-      },
-      b = { eventId = "b", title = "Onyxia", loot = { s3 = session("s3", "Drake", "closed") } },
-    }
-  end
-
-  it("lists the open sessions the player has not answered, in a stable order", function()
-    local pending = ViewModel.PendingLoot(events(), "Me-Realm", {}, "roster", "r1")
-    assert.are.equal(2, #pending)
-    assert.are.equal("Sulfuras", pending[1].itemName)
-    assert.are.equal("Thunderfury", pending[2].itemName)
-    assert.are.equal("Molten Core", pending[1].eventTitle)
-    assert.are.equal("a", pending[1].eventId)
-  end)
-
-  it("leaves out sessions already answered, passed on or closed", function()
-    local data = events()
-    data.a.loot.s1.candidates["Me-Realm"] = { spec = "Fury", need = "main" }
-    local pending = ViewModel.PendingLoot(data, "Me-Realm", { s2 = true }, "roster", "r1")
-    assert.are.equal(0, #pending)
-  end)
-
-  it("still offers a session someone else applied to", function()
-    local data = events()
-    data.a.loot.s1.candidates["Other-Realm"] = { spec = "Fury", need = "main" }
-    assert.are.equal(2, #ViewModel.PendingLoot(data, "Me-Realm", {}, "roster", "r1"))
-  end)
-
-  it("returns nothing to a member and an alter", function()
-    for _, role in ipairs({ "member", "alter", "stranger" }) do
-      assert.are.equal(0, #ViewModel.PendingLoot(events(), "Me-Realm", {}, role, "r1"), role)
-    end
-    assert.are.equal(0, #ViewModel.PendingLoot(events(), "Me-Realm", {}, nil, nil))
-  end)
-
-  it("returns the sessions of the own roster only to roster, rl and officer", function()
-    local data = events()
-    data.a.rosterId, data.b.rosterId = "r1", "r2"
-    data.b.loot.s3.status = "open"
-    for _, role in ipairs({ "roster", "rl", "officer" }) do
-      assert.are.equal(2, #ViewModel.PendingLoot(data, "Me-Realm", {}, role, "r1"), role)
-      assert.are.equal(0, #ViewModel.PendingLoot(data, "Me-Realm", {}, role, "r3"), role)
-      assert.are.equal(0, #ViewModel.PendingLoot(data, "Me-Realm", {}, role, nil), role)
-    end
-  end)
-
-  it("returns the sessions of every roster to gm and cogm", function()
-    local data = events()
-    data.a.rosterId, data.b.rosterId = "r1", "r2"
-    data.b.loot.s3.status = "open"
-    for _, role in ipairs({ "gm", "cogm" }) do
-      assert.are.equal(3, #ViewModel.PendingLoot(data, "Me-Realm", {}, role, nil), role)
-    end
-  end)
-
-  it("picks the spec for a one-click candidacy: declared role, else class, else a placeholder", function()
-    assert.are.equal("Tank", ViewModel.DefaultSpec({ class = "WARRIOR", fields = { role = { value = "Tank" } } }))
-    assert.are.equal("WARRIOR", ViewModel.DefaultSpec({ class = "WARRIOR" }))
-    assert.are.equal("WARRIOR", ViewModel.DefaultSpec({ class = "WARRIOR", fields = { role = { value = "  " } } }))
-    assert.are.equal("unknown", ViewModel.DefaultSpec({}))
-  end)
-end)
-
-describe("ViewModel voting window helpers", function()
-  local function session(id, name, status, overrides)
-    local s = { sessionId = id, itemName = name, status = status or "open", candidates = {}, votes = {} }
-    for k, v in pairs(overrides or {}) do
-      s[k] = v
-    end
-    return s
-  end
-
-  it("lists the open sessions plus the selected one even when closed, escaped and in order", function()
-    local events = {
-      a = {
-        eventId = "a",
-        title = "Molten Core",
-        loot = {
-          s1 = session("s1", "Thunderfury"),
-          s2 = session("s2", "|cffff0000Sulfuras"),
-          s3 = session("s3", "Done", "closed"),
-          s4 = session("s4", "Old", "closed"),
-        },
-      },
-    }
-    local list = ViewModel.VotingSessions(events, "s3")
-    assert.are.equal(3, #list)
-    assert.are.equal("s3", list[1].sessionId)
-    assert.is_true(list[1].selected)
-    assert.are.equal("s1", list[2].sessionId)
-    assert.is_false(list[2].selected)
-    assert.are.equal("||cffff0000Sulfuras", list[3].itemName)
-    assert.are.equal(2, #ViewModel.VotingSessions(events, nil))
-  end)
-
-  it("says where a session stands", function()
-    local open = session("s1", "Item", "open", {
-      candidates = { A = { spec = "x", need = "main" }, B = { spec = "y", need = "off" } },
-      votes = { C = { target = "A" } },
-    })
-    assert.are.equal("Voting is open: 2 candidate(s), 1 vote(s) cast", ViewModel.VotingStatus(open))
-    assert.are.equal("Closed without an award", ViewModel.VotingStatus(session("s2", "Item", "closed")))
-    local awarded = session("s3", "Item", "closed", {
-      award = { characterKey = "A", awardedBy = "Boss", reason = "|rneed" },
-    })
-    assert.are.equal("Awarded to A by Boss: ||rneed", ViewModel.VotingStatus(awarded))
-  end)
-
-  local function candidates_session()
-    return session("s1", "Item", "open", {
-      candidates = {
-        ["Ann-Realm"] = { spec = "Fury", need = "main", upgrade = "+12" },
-        ["Bob-Realm"] = { spec = "Prot", need = "off" },
-        ["Cy-Realm"] = { spec = "Mage", need = "other" },
-      },
-      votes = {
-        ["Me-Realm"] = { target = "Bob-Realm" },
-        ["Zed-Realm"] = { target = "Bob-Realm" },
-        ["Yan-Realm"] = { target = "Cy-Realm" },
-      },
-    })
-  end
-
-  local function rank_of(name)
-    return name == "Ann-Realm" and "Raider" or nil
-  end
-
-  it("builds one row per candidate, most votes first, with rank, response and my vote", function()
-    local saved = Constants.VOTE_VISIBILITY
-    Constants.VOTE_VISIBILITY = "open"
-    local rows = ViewModel.VotingRows(candidates_session(), "Me-Realm", rank_of)
-    Constants.VOTE_VISIBILITY = saved
-
-    assert.are.equal(3, #rows)
-    assert.are.equal("Bob-Realm", rows[1].name)
-    assert.are.equal(2, rows[1].votes)
-    assert.is_true(rows[1].mine)
-    assert.are.equal("Off spec (Prot)", rows[1].response)
-    assert.are.equal("Cy-Realm", rows[2].name)
-    assert.is_false(rows[2].mine)
-    assert.are.equal("Ann-Realm", rows[3].name)
-    assert.are.equal(0, rows[3].votes)
-    assert.are.equal("Raider", rows[3].rank)
-    assert.are.equal("?", rows[1].rank)
-    assert.are.equal("+12", rows[3].upgrade)
-    assert.are.equal("", rows[1].upgrade)
-  end)
-
-  it("hides the vote counts and sorts by name while the policy says so", function()
-    local saved = Constants.VOTE_VISIBILITY
-    Constants.VOTE_VISIBILITY = "secret"
-    local rows = ViewModel.VotingRows(candidates_session(), "Me-Realm", rank_of)
-    Constants.VOTE_VISIBILITY = saved
-
-    assert.are.equal("Ann-Realm", rows[1].name)
-    for _, row in ipairs(rows) do
-      assert.is_nil(row.votes)
-    end
-  end)
-
-  it("escapes what came from the guild", function()
-    local data = session("s1", "Item", "open", {
-      candidates = { ["|cffff0000Evil"] = { spec = "|rspec", need = "main", upgrade = "|Hx" } },
-    })
-    local row = ViewModel.VotingRows(data, "Me-Realm", function()
-      return "|cff00ff00Rank"
-    end)[1]
-    for _, text in ipairs({ row.label, row.rank, row.response, row.upgrade }) do
-      assert.is_nil(text:find("[^|]|[cHr]"), text)
-    end
-  end)
-end)
-
 describe("ViewModel raid tab layout helpers", function()
   it("gives every role the summary and each group of controls its own sub-tab", function()
     local function values(actions)
@@ -644,72 +416,7 @@ describe("ViewModel raid tab layout helpers", function()
   end)
 end)
 
-describe("ViewModel voting table sort and filter", function()
-  local function session()
-    return {
-      sessionId = "s1",
-      itemName = "Item",
-      status = "open",
-      candidates = {
-        ["Zed-Realm"] = { spec = "Arms", need = "main" },
-        ["amy-Realm"] = { spec = "Prot", need = "off" },
-        ["Bob-Realm"] = { spec = "Fury", need = "other" },
-      },
-      votes = {
-        ["V1"] = { target = "Bob-Realm" },
-        ["V2"] = { target = "Bob-Realm" },
-        ["V3"] = { target = "Zed-Realm" },
-      },
-    }
-  end
-
-  local ranks = { ["Zed-Realm"] = "Officer", ["amy-Realm"] = "Raider", ["Bob-Realm"] = "Alt" }
-  local function rank_of(name)
-    return ranks[name]
-  end
-
-  local function names(options)
-    local saved = Constants.VOTE_VISIBILITY
-    Constants.VOTE_VISIBILITY = "open"
-    local rows = ViewModel.VotingRows(session(), "Me", rank_of, options)
-    Constants.VOTE_VISIBILITY = saved
-    local out = {}
-    for _, row in ipairs(rows) do
-      out[#out + 1] = row.name
-    end
-    return out
-  end
-
-  it("defaults to most votes first", function()
-    assert.are.same({ "Bob-Realm", "Zed-Realm", "amy-Realm" }, names())
-  end)
-
-  it("sorts by name ignoring case, either way", function()
-    assert.are.same({ "amy-Realm", "Bob-Realm", "Zed-Realm" }, names({ sort = { key = "name", descending = false } }))
-    assert.are.same({ "Zed-Realm", "Bob-Realm", "amy-Realm" }, names({ sort = { key = "name", descending = true } }))
-  end)
-
-  it("sorts by rank and by response (main, off, other)", function()
-    assert.are.same({ "Bob-Realm", "Zed-Realm", "amy-Realm" }, names({ sort = { key = "rank", descending = false } }))
-    assert.are.same(
-      { "Zed-Realm", "amy-Realm", "Bob-Realm" },
-      names({ sort = { key = "response", descending = false } })
-    )
-  end)
-
-  it("shows only one kind of response when asked", function()
-    assert.are.same({ "amy-Realm" }, names({ need = "off" }))
-    assert.are.same({ "Zed-Realm" }, names({ need = "main" }))
-  end)
-
-  it("sorts by name instead of by votes while the votes are hidden", function()
-    local saved = Constants.VOTE_VISIBILITY
-    Constants.VOTE_VISIBILITY = "secret"
-    local rows = ViewModel.VotingRows(session(), "Me", rank_of, { sort = { key = "votes", descending = true } })
-    Constants.VOTE_VISIBILITY = saved
-    assert.are.equal("amy-Realm", rows[1].name)
-  end)
-
+describe("ViewModel.NextSort", function()
   it("flips the direction on the same column and starts a new one in its natural direction", function()
     assert.are.same({ key = "name", descending = false }, ViewModel.NextSort(nil, "name"))
     assert.are.same(
@@ -724,43 +431,6 @@ describe("ViewModel voting table sort and filter", function()
       { key = "rank", descending = false },
       ViewModel.NextSort({ key = "votes", descending = true }, "rank")
     )
-  end)
-end)
-
-describe("ViewModel item details and won items", function()
-  it("writes the item line from what the client reported, escaped", function()
-    assert.are.equal("ilvl 213 - Two-Hand", ViewModel.ItemDetailsLine({ level = 213, slot = "Two-Hand" }))
-    assert.are.equal("ilvl 100", ViewModel.ItemDetailsLine({ level = 100 }))
-    assert.are.equal("||cffff0000x", ViewModel.ItemDetailsLine({ slot = "|cffff0000x" }))
-    assert.is_nil(ViewModel.ItemDetailsLine(nil))
-    assert.is_nil(ViewModel.ItemDetailsLine({}))
-  end)
-
-  local function events()
-    local function won(id, item, who, at)
-      return { sessionId = id, itemName = item, award = { characterKey = who, reason = "need", at = at } }
-    end
-    return {
-      a = { title = "Week 1", loot = { s1 = won("s1", "Sulfuras", "Ann", 10), s2 = won("s2", "Boots", "Bob", 20) } },
-      b = { title = "Week 2", loot = { s3 = won("s3", "Ring", "Ann", 30), s4 = { itemName = "Open", award = nil } } },
-    }
-  end
-
-  it("lists what a character has won, newest first, across events", function()
-    local won = ViewModel.WonItems(events(), "Ann", 8)
-    assert.are.equal(2, #won)
-    assert.are.equal("Ring", won[1].itemName)
-    assert.are.equal("Week 2", won[1].eventTitle)
-    assert.are.equal("Sulfuras", won[2].itemName)
-    assert.are.same({}, ViewModel.WonItems(events(), "Nobody", 8))
-  end)
-
-  it("cuts the list at the limit", function()
-    assert.are.equal(1, #ViewModel.WonItems(events(), "Ann", 1))
-  end)
-
-  it("copes with an event that has no loot table", function()
-    assert.are.same({}, ViewModel.WonItems({ x = { title = "Empty" } }, "Ann", 8))
   end)
 end)
 
@@ -1404,8 +1074,6 @@ describe("ViewModel sidebar, user card and sync pill", function()
       "Domain/PermissionService",
       "Domain/EventModel",
       "Domain/EventService",
-      "Domain/LootModel",
-      "Domain/LootService",
       "Domain/BlacklistService",
       "Domain/ReadinessRules",
       "Domain/ReadinessService",
@@ -1496,7 +1164,7 @@ describe("ViewModel dates", function()
 end)
 
 describe("ViewModel.NextEventCard", function()
-  local function event(id, title, status, startAt, loot)
+  local function event(id, title, status, startAt)
     return {
       eventId = id,
       title = title,
@@ -1504,7 +1172,6 @@ describe("ViewModel.NextEventCard", function()
       startAt = startAt,
       attendance = {},
       assignments = {},
-      loot = loot or {},
     }
   end
 
@@ -1847,8 +1514,7 @@ end)
 
 -- Raid and Loot rows (plan 3.4 and 3.5).
 local function ev(id, title, status, startAt, extra)
-  local e =
-    { eventId = id, title = title, status = status, startAt = startAt, attendance = {}, assignments = {}, loot = {} }
+  local e = { eventId = id, title = title, status = status, startAt = startAt, attendance = {}, assignments = {} }
   for key, value in pairs(extra or {}) do
     e[key] = value
   end
@@ -1996,18 +1662,6 @@ describe("ViewModel assignments and reports", function()
   it("turns the reports into tables with a note when there is nothing", function()
     local event = ev("x", "X", "closed", 1)
     event.attendance = { Ann = { state = "present" }, Bob = { state = "absent" } }
-    event.loot = {
-      s1 = {
-        sessionId = "s1",
-        itemId = 1,
-        itemName = "Sword",
-        status = "closed",
-        updatedAt = 5,
-        candidates = { Ann = { need = "main", spec = "Fury" } },
-        votes = {},
-        award = { characterKey = "Ann", reason = "need", awardedBy = "Boss", at = 5 },
-      },
-    }
     local data = ViewModel.ReportTables({ x = event }, event, true)
     assert.are.same({ "Ann", "1", "1", "100%" }, {
       data.attendance.rows[1].name,
@@ -2017,13 +1671,8 @@ describe("ViewModel assignments and reports", function()
     })
     assert.are.equal("0%", data.attendance.rows[2].rate)
     assert.is_nil(data.attendance.note)
-    assert.are.same(
-      { "Ann", "1", "Sword" },
-      { data.loot.rows[1].name, data.loot.rows[1].awards, data.loot.rows[1].items }
-    )
     local none = ViewModel.ReportTables({}, ev("p", "P", "planned", 1), true)
     assert.is_truthy(none.attendance.note:find("No events held", 1, true))
-    assert.are.equal("No loot sessions yet.", none.loot.note)
     local single = ViewModel.ReportTables({ x = event, y = ev("y", "Y", "closed", 2) }, event, false)
     assert.are.equal(1, single.attendance.held)
   end)
@@ -2034,152 +1683,23 @@ describe("ViewModel assignments and reports", function()
 end)
 
 describe("ViewModel loot rows", function()
-  local function session(id, item, status, updatedAt, candidates, extra)
-    local s = {
-      sessionId = id,
-      itemId = 7,
-      itemName = item,
-      status = status,
-      updatedAt = updatedAt,
-      candidates = candidates or {},
-      votes = {},
-    }
-    for key, value in pairs(extra or {}) do
-      s[key] = value
-    end
-    return s
-  end
-
-  it("opens the Loot tab on the most recent event with an open session, else the most recent", function()
-    local events = {
-      old = ev("old", "Old", "closed", 100),
-      mid = ev("mid", "Mid", "open", 200, { loot = { s = session("s", "Sword", "open", 1) } }),
-      new = ev("new", "New", "open", 300),
-    }
-    assert.are.equal("mid", ViewModel.DefaultLootEvent(events))
-    events.mid.loot.s.status = "closed"
-    assert.are.equal("new", ViewModel.DefaultLootEvent(events))
-    assert.is_nil(ViewModel.DefaultLootEvent({}))
-  end)
-
-  it("lists the events most recent first for the selector", function()
-    local items = ViewModel.LootEventChoices({ a = ev("a", "A", "open", 100), b = ev("b", "|rB", "open", 200) })
-    assert.are.same({ "b", "a" }, { items[1].value, items[2].value })
-    assert.is_truthy(items[1].text:find("||rB", 1, true))
-    assert.are.equal("A", ViewModel.LootEventChoices({ a = ev("a", "A", "open", nil, { updatedAt = 1 }) })[1].text)
-  end)
-
-  it("writes the time left", function()
-    assert.are.equal("1:05 left", ViewModel.TimeLeftText(65))
-    assert.are.equal("0:00 left", ViewModel.TimeLeftText(-3))
-    assert.is_nil(ViewModel.TimeLeftText(nil))
-  end)
-
-  it("makes a card per session, newest first, with the candidates and the actions of the role", function()
-    local event = ev("x", "Raid", "open", 1)
-    event.loot = {
-      old = session("old", "Axe", "closed", 1, { Ann = { need = "main", spec = "Fury" } }, {
-        award = { characterKey = "Ann", reason = "need", awardedBy = "Boss", at = 5 },
-      }),
-      cur = session("cur", "Sword", "open", 9, {
-        Ann = { need = "main", spec = "Fury", upgrade = "+12" },
-        Bob = { need = "off", spec = "Prot" },
-      }),
-    }
-    event.loot.cur.votes = { Boss = { target = "Ann" } }
-    local cards = ViewModel.LootSessionCards(event, {
-      actor = "Boss",
-      rankOf = function()
-        return "Raider"
-      end,
-      actions = { vote = true, award = true, apply = true, open = true },
-      timeLeft = function(id)
-        return id == "cur" and 30 or nil
-      end,
-    })
-    assert.are.same({ "cur", "old" }, { cards[1].sessionId, cards[2].sessionId })
-    local current = cards[1]
-    assert.are.same(
-      { true, "open", "success", "0:30 left", true },
-      { current.open, current.status, current.statusToken, current.timeLeft, current.canClose }
-    )
-    assert.are.equal("Ann", current.candidates[1].name)
-    assert.are.same({ "success", "Main spec", "Fury", "+12", 1, true, true, true }, {
-      current.candidates[1].needToken,
-      current.candidates[1].responseText,
-      current.candidates[1].spec,
-      current.candidates[1].upgrade,
-      current.candidates[1].votes,
-      current.candidates[1].mine,
-      current.candidates[1].canVote,
-      current.candidates[1].canAward,
-    })
-    assert.are.equal("warning", current.candidates[2].needToken)
-    local closed = cards[2]
-    assert.are.same({ false, "muted" }, { closed.open, closed.statusToken })
-    assert.are.same({ "Ann", "Main spec", "need" }, { closed.award.winner, closed.award.response, closed.award.reason })
-    assert.is_truthy(closed.summary:find("Axe", 1, true))
-    assert.is_truthy(closed.summary:find("Ann", 1, true))
-    assert.is_false(closed.candidates[1].canVote)
-  end)
-
-  it("gives a member no vote or award, and says a session closed without an award", function()
-    local event = ev("x", "Raid", "open", 1)
-    event.loot = {
-      s = session("s", "Ring", "closed", 1),
-      o = session("o", "Cape", "open", 2, { Ann = { need = "other", spec = "X" } }),
-    }
-    local cards = ViewModel.LootSessionCards(event, { actor = "Ann", actions = { apply = true } })
-    assert.is_false(cards[1].canClose)
-    assert.is_false(cards[1].candidates[1].canVote)
-    assert.is_truthy(cards[2].summary:find("closed, not awarded", 1, true))
-  end)
-
-  it("builds the minutes with the winner, the response, the reason and the date", function()
-    local event = ev("x", "Raid", "open", 1)
-    event.loot = {
-      b = session("b", "Ring", "closed", 20),
-      a = session("a", "Axe", "closed", 10, { Ann = { need = "off", spec = "X" } }, {
-        award = { characterKey = "Ann", reason = "|rneed", awardedBy = "Boss", at = 15 },
-      }),
-      o = session("o", "Open", "open", 5),
-    }
-    local rows = ViewModel.MinutesTable(event, function(at)
-      return "t" .. at
-    end)
-    assert.are.equal(2, #rows)
-    assert.are.same(
-      { "Axe", "Ann", "Off spec", "||rneed", "t15" },
-      { rows[1].item, rows[1].winner, rows[1].response, rows[1].reason, rows[1].date }
-    )
-    assert.are.same(
-      { "Ring", "-", "-", "not awarded", "t20" },
-      { rows[2].item, rows[2].winner, rows[2].response, rows[2].reason, rows[2].date }
-    )
-  end)
-
-  it("takes the spec of a candidacy from the declared specs", function()
-    local profile = { fields = { role = { value = "Tank" }, role2 = { value = "healer" } } }
-    assert.are.equal("Tank", ViewModel.LootApplySpec(profile, "main"))
-    assert.are.equal("Heal", ViewModel.LootApplySpec(profile, "off"))
-    assert.are.equal("Tank", ViewModel.LootApplySpec(profile, "other"))
-    assert.are.equal("Tank", ViewModel.LootApplySpec({ fields = { role = { value = "Tank" } } }, "off"))
-    assert.is_nil(ViewModel.LootApplySpec({ fields = {} }, "main"))
-    assert.is_nil(ViewModel.LootApplySpec({}, "off"))
-  end)
-
-  it("reads the quality of a link and previews a pasted item", function()
+  it("reads the quality of a link", function()
     local link = "|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury]|h|r"
     assert.are.equal(4, ViewModel.ItemQuality(link))
     assert.is_nil(ViewModel.ItemQuality("no link"))
     assert.is_nil(ViewModel.ItemQuality(5))
-    local preview = ViewModel.ItemPreview(link)
-    assert.are.same({ 19019, "Thunderfury", 4 }, { preview.itemId, preview.itemName, preview.quality })
-    assert.is_nil(ViewModel.ItemPreview("hello"))
-    assert.is_nil(ViewModel.ItemPreview(nil))
   end)
 
-  it("lists the items of the last boss loot that a session accepts", function()
+  it("reads the item of a link or of an id and a name", function()
+    local link = "|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury]|h|r"
+    assert.are.same({ itemId = 19019, itemName = "Thunderfury" }, ViewModel.ParseItem(link))
+    assert.are.same({ itemId = 5, itemName = "Sword" }, ViewModel.ParseItem("5 Sword"))
+    assert.is_nil(ViewModel.ParseItem("hello"))
+    assert.is_nil(ViewModel.ParseItem("|Hitem:1|h[|h"))
+    assert.is_nil(ViewModel.ParseItem(nil))
+  end)
+
+  it("lists the items of the last boss loot that are items", function()
     local items = {
       { link = "|cffffffff|Hitem:1::::|h[One]|h|r", icon = "i1" },
       { link = "gold" },

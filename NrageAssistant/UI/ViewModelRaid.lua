@@ -1,7 +1,7 @@
 local _, ns = ...
 
 -- Structured rows for the Raid and Loot tabs (plan 3.4 and 3.5): the event list, attendance, assignments by
--- encounter, report tables, the loot session cards and the minutes. They return tables of values, not lines of text.
+-- encounter, report tables and the last boss loot strip. They return tables of values, not lines of text.
 local ViewModel = ns.ViewModel
 local L = ns.L
 local Escape = ViewModel.Escape
@@ -290,8 +290,8 @@ ViewModel.REPORT_SCOPES = ns.Locale.Table(function()
   }
 end)
 
--- The attendance and loot reports as tables. `events` is what the viewer sees; with `allEvents` false only `event`
--- counts. Returns { attendance = { rows, held, note }, loot = { rows, totals, note } }; every cell is escaped text.
+-- The attendance report as a table. `events` is what the viewer sees; with `allEvents` false only `event`
+-- counts. Returns { attendance = { rows, held, note } }; every cell is escaped text.
 function ViewModel.ReportTables(events, event, allEvents)
   local scope = allEvents and events or { [event.eventId] = event }
   local attendanceRows, held = ns.ReportService.Attendance(scope)
@@ -318,197 +318,34 @@ function ViewModel.ReportTables(events, event, allEvents)
     note = L("%d event(s) held, but no attendance recorded yet."):format(held)
   end
 
-  local lootRows, totals = ns.ReportService.Loot(scope)
-  local loot = {}
-  for _, row in ipairs(lootRows) do
-    loot[#loot + 1] = {
-      name = Escape(row.characterKey),
-      awards = tostring(row.awards),
-      items = Escape(table.concat(row.items, ", ")),
-    }
-  end
-  local lootNote
-  if totals.sessions == 0 then
-    lootNote = L("No loot sessions yet.")
-  else
-    lootNote = L("Loot: %d session(s), %d awarded, %d closed without an award, %d still open."):format(
-      totals.sessions,
-      totals.awarded,
-      totals.notAwarded,
-      totals.open
-    )
-  end
   return {
     attendance = { rows = rows, held = held, note = note },
-    loot = { rows = loot, totals = totals, note = lootNote },
   }
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Loot
 
--- The event the Loot tab opens on: the most recent event with an open session, otherwise the most recent event.
--- `events` is what the viewer sees. Returns the event id, or nil when there are no events.
-function ViewModel.DefaultLootEvent(events)
-  local best, bestOpen
-  local function newer(a, b)
-    if not b then
-      return true
-    end
-    local left, right = a.startAt or a.updatedAt or 0, b.startAt or b.updatedAt or 0
-    if left ~= right then
-      return left > right
-    end
-    return a.eventId < b.eventId
-  end
-  for _, event in pairs(events) do
-    if newer(event, best) then
-      best = event
-    end
-    local open = false
-    for _, session in pairs(event.loot or {}) do
-      open = open or session.status == "open"
-    end
-    if open and newer(event, bestOpen) then
-      bestOpen = event
-    end
-  end
-  local chosen = bestOpen or best
-  return chosen and chosen.eventId or nil
-end
-
--- The events as dropdown items, most recent first: "Raid night - Thu 23 Oct".
-function ViewModel.LootEventChoices(events)
-  local list = {}
-  for _, event in pairs(events) do
-    list[#list + 1] = event
-  end
-  table.sort(list, function(a, b)
-    local left, right = a.startAt or a.updatedAt or 0, b.startAt or b.updatedAt or 0
-    if left ~= right then
-      return left > right
-    end
-    return a.eventId < b.eventId
-  end)
-  local items = {}
-  for _, event in ipairs(list) do
-    local when = event.startAt and (" - " .. ViewModel.DateText(event.startAt)) or ""
-    items[#items + 1] = { value = event.eventId, text = Escape(event.title) .. when }
-  end
-  return items
-end
-
--- The response color tokens: main spec = success, off spec = warning, other = accent (as in the voting window).
-ViewModel.NEED_TOKENS = { main = "success", off = "warning", other = "info" }
-
--- "1:05", the time left in the countdown, or nil.
-function ViewModel.TimeLeftText(seconds)
-  if type(seconds) ~= "number" then
+-- Item id and plain-text name from a shift-clicked link, or from "<id> <name>". Nil when it is not an item.
+function ViewModel.ParseItem(text)
+  if type(text) ~= "string" then
     return nil
   end
-  seconds = math.max(0, math.ceil(seconds))
-  return L("%d:%02d left"):format(math.floor(seconds / 60), seconds % 60)
-end
-
--- The session cards of an event, newest first. options = { actor, rankOf(name), actions = LootActions,
--- timeLeft(sessionId)
--- -> seconds or nil, sort, need }. A card: { sessionId, itemId, itemName, open, status, statusText, statusToken,
--- subtitle, timeLeft, candidates = rows, award = { winner, response, reason }, canVote, canAward }. A closed session
--- carries `summary` for its one-line form: "item -> winner (response)" and the reason.
-function ViewModel.LootSessionCards(event, options)
-  local sessions = ns.LootService.Sessions(event)
-  table.sort(sessions, function(a, b)
-    if a.updatedAt ~= b.updatedAt then
-      return (a.updatedAt or 0) > (b.updatedAt or 0)
-    end
-    return a.sessionId < b.sessionId
-  end)
-  local cards = {}
-  for _, session in ipairs(sessions) do
-    local open = session.status == "open"
-    local rows = ViewModel.VotingRows(session, options.actor, options.rankOf or function() end, {
-      sort = options.sort,
-      need = options.need,
-    })
-    for _, row in ipairs(rows) do
-      row.needToken = ViewModel.NEED_TOKENS[row.need] or "muted"
-      row.responseText = Escape(ViewModel.LOOT_NEED_LABELS[row.need] or row.need)
-      row.canVote = open and options.actions.vote == true
-      row.canAward = open and options.actions.award == true
-    end
-    local card = {
-      sessionId = session.sessionId,
-      itemId = session.itemId,
-      itemName = Escape(session.itemName),
-      open = open,
-      status = session.status,
-      statusText = ViewModel.Word(session.status),
-      statusToken = open and "success" or "muted",
-      subtitle = Escape(event.title),
-      timeLeft = open and options.timeLeft and ViewModel.TimeLeftText(options.timeLeft(session.sessionId)) or nil,
-      candidates = rows,
-      canClose = open and options.actions.award == true,
-      session = session,
-    }
-    if session.award then
-      local candidate = session.candidates[session.award.characterKey]
-      card.award = {
-        winner = Escape(session.award.characterKey),
-        response = candidate and Escape(ViewModel.LOOT_NEED_LABELS[candidate.need] or candidate.need) or nil,
-        reason = Escape(session.award.reason),
-      }
-      card.summary = card.award.response
-          and ("%s \226\134\146 %s (%s)"):format(card.itemName, card.award.winner, card.award.response)
-        or ("%s \226\134\146 %s"):format(card.itemName, card.award.winner)
-    elseif not open then
-      card.summary = L("%s: closed, not awarded"):format(card.itemName)
-    end
-    cards[#cards + 1] = card
+  local id = text:match("|Hitem:(%d+)")
+  local name
+  if id then
+    name = text:match("|h%[(.-)%]|h")
+  else
+    id, name = text:match("^(%d+)%s+(.+)$")
   end
-  return cards
-end
-
--- The minutes as a table: item, winner, response, reason and date, oldest first. Only decisions, never who voted.
-function ViewModel.MinutesTable(event, formatDate)
-  local sessions = {}
-  for _, session in pairs(event.loot or {}) do
-    if session.status == "closed" then
-      sessions[#sessions + 1] = session
-    end
+  if not (id and name) then
+    return nil
   end
-  table.sort(sessions, function(a, b)
-    if a.updatedAt ~= b.updatedAt then
-      return (a.updatedAt or 0) < (b.updatedAt or 0)
-    end
-    return a.sessionId < b.sessionId
-  end)
-  local rows = {}
-  for _, session in ipairs(sessions) do
-    local award = session.award
-    local candidate = award and session.candidates[award.characterKey]
-    rows[#rows + 1] = {
-      item = Escape(session.itemName),
-      winner = award and Escape(award.characterKey) or "-",
-      response = candidate and Escape(ViewModel.LOOT_NEED_LABELS[candidate.need] or candidate.need) or "-",
-      reason = award and Escape(award.reason) or L("not awarded"),
-      date = (award and award.at or session.updatedAt) and formatDate and formatDate(
-        award and award.at or session.updatedAt
-      ) or "-",
-    }
+  name = name:gsub("|", ""):gsub("%c", ""):match("^%s*(.-)%s*$")
+  if name == "" then
+    return nil
   end
-  return rows
-end
-
--- The spec a candidacy from the Loot tab carries, from the declared specs of the profile: main uses the main spec,
--- off the second spec (the main one when there is none), other the main spec. Nil when no spec is declared.
-function ViewModel.LootApplySpec(profile, need)
-  local fields = profile.fields or {}
-  local main = fields.role and ns.ProfileService.NormalizeRole(fields.role.value)
-  local second = fields.role2 and ns.ProfileService.NormalizeRole(fields.role2.value)
-  if need == "off" then
-    return second or main
-  end
-  return main
+  return { itemId = tonumber(id), itemName = name }
 end
 
 -- The quality (0 poor .. 5 legendary) of an item link, from the color code in it, or nil.
@@ -526,25 +363,12 @@ function ViewModel.ItemQuality(link)
   return color and LINK_QUALITY[color:lower()] or nil
 end
 
--- The preview of a pasted item link: { itemId, itemName, quality } or nil when it is not an item the sessions accept.
-function ViewModel.ItemPreview(text)
-  if type(text) ~= "string" then
-    return nil
-  end
-  local parsed = ns.LootCommands.ParseItem(text)
-  if not parsed then
-    return nil
-  end
-  parsed.quality = ViewModel.ItemQuality(text)
-  return parsed
-end
-
 -- The strip of the corpse the player last looted: up to `limit` { itemId, itemName, link, icon, quality } from what
--- Platform.GetLootWindowItems returned; entries that are not items a session accepts are left out.
+-- Platform.GetLootWindowItems returned; entries that are not items are left out.
 function ViewModel.BossLootItems(items, limit)
   local result = {}
   for _, item in ipairs(items or {}) do
-    local parsed = ns.LootCommands.ParseItem(item.link)
+    local parsed = ViewModel.ParseItem(item.link)
     if parsed and #result < (limit or 12) then
       result[#result + 1] = {
         itemId = parsed.itemId,

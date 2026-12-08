@@ -39,11 +39,6 @@ function Transfer.BuildItems(events, tombstones)
     for _, assignmentId in ipairs(sortedKeys(event.assignments)) do
       add("ASSIGN_UPSERT", ns.EventSync.AssignPayload(eventId, event.assignments[assignmentId]))
     end
-    -- Sessions and awards only: candidates and votes cannot be re-attributed to another sender.
-    for _, item in ipairs(ns.LootSync.SessionItems(eventId, event)) do
-      add(item.t, item.p)
-      items[#items].awardedBy = item.awardedBy
-    end
   end
 
   for _, key in ipairs(sortedKeys(tombstones)) do
@@ -236,21 +231,6 @@ local function applyPvPItem(item, ctx, sender, role)
     return false, invalid
   end
   return ns.PvPSync.Apply(ctx, message, owner, role, relayed)
-end
-
--- The original awarder of a LOOT_AWARD item, when it can be trusted: a character key that this client's own guild
--- roster knows as somebody who manages loot. Nil otherwise (a text import never has a roster), and the sender stays
--- the awarder.
-local function relayedAwarder(item, ctx)
-  local by = item.awardedBy
-  if type(by) ~= "string" or not ctx.roleOf or not ns.EventModel.IsCharacterKey(by) then
-    return nil
-  end
-  local role = ctx.roleOf(by)
-  if role ~= nil and ns.PermissionService.Can(role, "loot_manage") then
-    return by
-  end
-  return nil
 end
 
 -- A blacklist item of a snapshot, applied as if its sender had sent it. The author and date it carries are only
@@ -469,13 +449,10 @@ function Transfer.ApplyItems(items, ctx, sender, role)
       if not message then
         skip(invalid)
       else
-        -- A sign-up in a snapshot is relayed by a leader; see EventSync's applySignupUpsert. An award keeps its
-        -- original awarder; see LootSync's applyAward.
+        -- A sign-up in a snapshot is relayed by a leader; see EventSync's applySignupUpsert.
         local applyCtx = ctx
         if item.t == "SIGNUP_UPSERT" then
           applyCtx = setmetatable({ relay = true }, { __index = ctx })
-        elseif item.t == "LOOT_AWARD" then
-          applyCtx = setmetatable({ awardedBy = relayedAwarder(item, ctx) }, { __index = ctx })
         end
         local ok, why = ns.EventSync.Apply(applyCtx, message, sender, role)
         if ok then

@@ -50,8 +50,6 @@ local function load_window(locale)
     "Domain/RecipeService",
     "Domain/EventModel",
     "Domain/EventService",
-    "Domain/LootModel",
-    "Domain/LootService",
     "Domain/TemplateService",
     "Domain/Professions",
     "Domain/ReadinessService",
@@ -93,7 +91,6 @@ local function load_window(locale)
     "UI/ViewModelRanks",
     "UI/MinimapButton",
     "Commands/RaidCommands",
-    "Commands/LootCommands",
     "Commands/TemplateCommands",
     "Commands/BlacklistCommands",
     "Commands/RosterCommands",
@@ -368,10 +365,6 @@ local function build(rank, locale)
     "SendAssignment",
     "SendDeleteAssignment",
     "SendDeleteEvent",
-    "SendLootSession",
-    "SendLootCandidate",
-    "SendLootVote",
-    "SendLootAward",
     "SendBlacklistUpsert",
     "SendBlacklistDelete",
     "SendRoster",
@@ -407,19 +400,6 @@ local function build(rank, locale)
       return true
     end,
   })
-  ns.VotingFrame = {
-    Show = function()
-      env.votingShown = true
-    end,
-  }
-  ns.LootPopup = {
-    Pass = function(sessionId)
-      env.passed = sessionId
-    end,
-    TimeLeft = function()
-      return 30
-    end,
-  }
   ns.pvpFeed = {
     Entries = function()
       return { { killers = { "Leader-Realm" }, victim = "Zed", where = "world", blow = true, time = 5 } }
@@ -513,7 +493,6 @@ local function event(id, title, extra)
     rosterId = "r1",
     attendance = {},
     assignments = {},
-    loot = {},
   }
   for key, value in pairs(extra or {}) do
     e[key] = value
@@ -545,20 +524,7 @@ describe("Window smoke test", function()
       env.open(tab)
       env.ns.UI.Redraw()
     end
-    env.ns.db.global.events["e1"] = event("e1", "Raid", {
-      loot = {
-        s1 = {
-          sessionId = "s1",
-          itemId = 5,
-          itemName = "Sword",
-          status = "open",
-          rev = 1,
-          updatedAt = 3,
-          candidates = { ["Ann-Realm"] = { need = "main", spec = "Tank", rev = 1 } },
-          votes = {},
-        },
-      },
-    })
+    env.ns.db.global.events["e1"] = event("e1", "Raid")
     for _, tab in ipairs(ALL_TABS) do
       env.open(tab)
     end
@@ -1639,7 +1605,8 @@ describe("Window smoke test", function()
       FakeKit.find(env.page(), "TabStrip").opts.onSelect("reports")
       assert.is_truthy(env.text():find("Attendance", 1, true))
       FakeKit.find(env.page(), "Segmented").opts.onChange("all")
-      assert.is_truthy(env.text():find("Loot", 1, true))
+      assert.is_truthy(env.text():find("Attendance", 1, true))
+      assert.is_nil(env.text():find("No loot sessions yet.", 1, true))
     end)
 
     it("opens the export and import windows from the overflow menu, import only for who may manage events", function()
@@ -1834,207 +1801,43 @@ describe("Window smoke test: Loot", function()
   local env
   local LINK = "|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury]|h|r"
 
-  local function open_loot(rank, withSession)
-    env = build(rank)
-    local e = event("e1", "Molten Core", { status = "open" })
-    if withSession then
-      e.loot = {
-        s1 = {
-          sessionId = "s1",
-          itemId = 5,
-          itemName = "Sword",
-          status = "open",
-          rev = 1,
-          updatedAt = 3,
-          candidates = { ["Ann-Realm"] = { need = "main", spec = "Tank", rev = 1, updatedAt = 1 } },
-          votes = {},
-        },
-      }
-    end
-    env.ns.db.global.events["e1"] = e
-    env.ns.character.profile.fields = { role = { value = "Tank" } }
-    return env.open("loot")
-  end
-
   after_each(function()
     pcall(env.close)
   end)
 
-  it("previews the pasted item and opens the session", function()
-    open_loot("Council")
-    local field
-    for _, f in ipairs(FakeKit.find_all(env.page(), "Field")) do
-      if f.opts.label and f.opts.label:find("Item link", 1, true) then
-        field = f
-      end
-    end
-    local input = FakeKit.find_all(field, "EditBox")[1]
-    input.opts.onChange("hello")
-    assert.is_true(FakeKit.find(env.page(), "Button", "Open").opts.disabled)
-    input.opts.onChange(LINK)
-    local open = FakeKit.find(env.page(), "Button", "Open")
-    assert.is_falsy(open.opts.disabled)
-    assert.is_truthy(FakeKit.find(env.page(), "ItemLabel", "Thunderfury"))
-    FakeKit.press(open)
-    local sessions = env.ns.LootService.Sessions(env.ns.db.global.events.e1)
-    assert.are.equal("Thunderfury", sessions[1].itemName)
-    assert.are.equal("SendLootSession", env.sent[1])
-  end)
-
-  it("renders Loot read-only for a roster player: no council controls and no apply row", function()
-    local loot = open_loot("Roster", true)
-    assert.is_nil(env.find(loot, "Button", "Open the voting window"))
-    assert.is_nil(env.find(loot, "Card", "Open a session"))
-    assert.is_nil(env.find(loot, "Button", "Open"))
-    for _, label in ipairs({ "Main spec", "Off spec", "Other", "Pass", "Vote", "Award" }) do
-      assert.is_nil(env.find(loot, "Button", label), label)
-    end
-    assert.is_nil(env.text():find("Spec: Tank (from your profile)", 1, true))
-    assert.is_truthy(env.text():find("Sword", 1, true))
-    assert.is_truthy(env.find(loot, "Label", "Roster: Main"))
-    for _, row in ipairs(env.tableRows()) do
-      assert.is_nil(row.cells.vote)
-      assert.is_nil(row.cells.award)
-    end
-    assert.are.same({}, env.sent)
-  end)
-
-  it("lets an officer and a raid leader manage the loot of the own roster only", function()
-    for _, rank in ipairs({ "Council", "RL" }) do
-      open_loot(rank, true)
-      env.ns.db.global.rosters.r2 = { id = "r2", name = "Alts", rev = 1 }
-      env.ns.db.global.events.e2 = event("e2", "Alts raid", { startAt = 6000, rosterId = "r2" })
-      env.ns.UI.Redraw()
-      assert.is_nil(FakeKit.find_all(env.page(), "Dropdown")[2], rank)
-      assert.is_truthy(env.find(env.page(), "Label", "Roster: Main"), rank)
-      assert.is_truthy(env.find(env.page(), "Card", "Open a session"), rank)
-      assert.is_truthy(env.find(env.page(), "Button", "Open the voting window"), rank)
-      assert.is_truthy(env.tableRows()[1].cells.vote, rank)
-      assert.is_truthy(env.tableRows()[1].cells.award, rank)
-      local events = FakeKit.find_all(env.page(), "Dropdown")[1]
-      assert.are.equal(1, #events.opts.items, rank)
-      assert.are.equal("e1", events.opts.value, rank)
-      pcall(env.close)
-    end
-  end)
-
-  it("votes and awards with a reason asked under the row, and closes with a second click", function()
-    open_loot("Council", true)
-    local row = env.tableRows()[1]
-    assert.is_truthy(row.cells.vote)
-    row.cells.vote.opts.onClick()
-    assert.are.equal("Ann-Realm", env.ns.db.global.events.e1.loot.s1.votes["Leader-Realm"].target)
-    assert.are.equal("SendLootVote", env.sent[#env.sent])
-
-    env.tableRows()[1].cells.award.opts.onClick()
-    local reason = env.box("Reason for the award for Ann-Realm")
-    reason.opts.onChange("best in slot")
-    env.press("Confirm award")
-    local session = env.ns.db.global.events.e1.loot.s1
-    assert.are.same(
-      { "closed", "Ann-Realm", "best in slot" },
-      { session.status, session.award.characterKey, session.award.reason }
-    )
-    assert.are.equal("SendLootAward", env.sent[#env.sent])
-  end)
-
-  it("cancels an award and closes a session without awarding only after a second click", function()
-    open_loot("RL", true)
-    env.tableRows()[1].cells.award.opts.onClick()
-    env.press("Cancel")
-    assert.is_nil(env.find(env.page(), "EditBox", "x"))
-    env.press("Close without awarding")
-    assert.are.equal("open", env.ns.db.global.events.e1.loot.s1.status)
-    env.press("Confirm: close without awarding")
-    assert.are.equal("closed", env.ns.db.global.events.e1.loot.s1.status)
-  end)
-
-  it("collapses a closed session to one line and shows the minutes on demand", function()
-    open_loot("Council", true)
-    local session = env.ns.db.global.events.e1.loot.s1
-    session.status = "closed"
-    session.award = { characterKey = "Ann-Realm", reason = "need", awardedBy = "Boss", at = 5 }
-    env.ns.UI.Redraw()
-    assert.is_truthy(env.text():find("Sword", 1, true))
-    assert.is_nil(FakeKit.find(env.page(), "Table"))
-    env.press("Show")
-    assert.are.equal(1, #env.tableRows())
-    env.press("Hide")
-    assert.is_nil(FakeKit.find(env.page(), "Table"))
-  end)
-
-  it("opens the voting window for a voter, and selects another event", function()
-    open_loot("Council", true)
-    env.ns.db.global.events.e2 = event("e2", "Older", { startAt = 10 })
-    env.press("Open the voting window")
-    assert.is_true(env.votingShown)
-    FakeKit.find_all(env.page(), "Dropdown")[1].opts.onChange("e2")
-    assert.is_truthy(env.text():find("No loot sessions for this event yet.", 1, true))
-  end)
-
-  it("starts on an event chosen elsewhere, and says there are no events", function()
-    env = build("Roster")
-    env.ns.db.global.events.e1 = event("e1", "One")
-    env.ns.db.global.events.e2 = event("e2", "Two", { startAt = 10 })
-    env.open("loot", { eventId = "e2" })
-    assert.are.equal("e2", FakeKit.find_all(env.page(), "Dropdown")[1].opts.value)
-    pcall(env.close)
+  it("shows the placeholder, and no strip while nothing was looted", function()
     env = build("Roster")
     env.open("loot")
-    assert.is_truthy(env.text():find("No events yet", 1, true))
+    assert.is_truthy(env.text():find("The new loot system is coming.", 1, true))
+    assert.is_nil(env.text():find("Last boss loot", 1, true))
   end)
 
-  it("lets the guild master pick any roster and manage its loot", function()
-    env = build("GM")
-    env.ns.db.global.rosters.r2 = { id = "r2", name = "Alts", rev = 1 }
-    env.ns.db.global.events.e1 = event("e1", "Main raid")
-    env.ns.db.global.events.e2 = event("e2", "Alts raid", { startAt = 6000, rosterId = "r2" })
-    env.open("loot")
-    local selector = FakeKit.find_all(env.page(), "Dropdown")[1]
-    assert.are.same({ "r2", "r1" }, { selector.opts.items[1].value, selector.opts.items[2].value })
-    assert.are.equal("e2", FakeKit.find_all(env.page(), "Dropdown")[2].opts.value)
-    assert.are.equal(1, #FakeKit.find_all(env.page(), "Dropdown")[2].opts.items)
-    assert.is_truthy(env.find(env.page(), "Card", "Open a session"))
-    selector.opts.onChange("r1")
-    assert.are.equal("e1", FakeKit.find_all(env.page(), "Dropdown")[2].opts.value)
-    assert.are.equal(1, #FakeKit.find_all(env.page(), "Dropdown")[2].opts.items)
-    assert.is_truthy(env.find(env.page(), "Card", "Open a session"))
-    assert.are.equal("r1", env.ns.UI.nav.rosters.loot)
-    pcall(env.close)
-    env = build("GM")
-    env.ns.db.global.events.e1 = event("e1", "One")
-    env.open("loot")
-    assert.are.equal("e1", FakeKit.find_all(env.page(), "Dropdown")[2].opts.value)
-    pcall(env.close)
-    env = build("Norost")
-    -- Without a roster Loot is not reachable: the gate sends the player home.
-    env.open("loot")
-    assert.are.equal("home", env.ns.UI.CurrentTab())
-    pcall(env.close)
-    env = build("Norost")
-    env.forceTabs = true
-    env.open("loot")
-    assert.is_truthy(env.text():find("You are not in a roster yet", 1, true))
-  end)
-
-  it("shows the strip of the last boss loot, each with its own Open", function()
+  it("shows the strip of the last boss loot, read-only", function()
     env = build("Council")
-    env.ns.db.global.events.e1 = event("e1", "One", { status = "open" })
     env.ns.Platform.LootWindowAvailable = function()
       return true
     end
     env.ns.bossLoot = { { link = LINK, icon = "i" } }
-    env.open("loot")
+    local loot = env.open("loot")
     assert.is_truthy(env.text():find("Last boss loot", 1, true))
-    local buttons = FakeKit.find_all(env.page(), "Button")
-    local open
-    for _, button in ipairs(buttons) do
-      if button.opts.text == "Open" and not button.opts.disabled and not button.opts.variant then
-        open = button
-      end
+    assert.is_truthy(env.find(loot, "ItemLabel"))
+    assert.is_nil(env.find(loot, "Button", "Open"))
+  end)
+
+  it("leaves the strip out when the client cannot read the loot window", function()
+    env = build("Council")
+    env.ns.Platform.LootWindowAvailable = function()
+      return false
     end
-    FakeKit.press(open)
-    assert.are.equal("SendLootSession", env.sent[#env.sent])
+    env.ns.bossLoot = { { link = LINK, icon = "i" } }
+    env.open("loot")
+    assert.is_nil(env.text():find("Last boss loot", 1, true))
+  end)
+
+  it("is not reachable without a roster", function()
+    env = build("Norost")
+    env.open("loot")
+    assert.are.equal("home", env.ns.UI.CurrentTab())
   end)
 end)
 
@@ -3490,36 +3293,6 @@ describe("Window smoke test: secondary windows", function()
     _G.LibStub = nil
   end)
 
-  local function load_file(path)
-    assert(loadfile("NrageAssistant/" .. path))("NrageAssistant", env.ns)
-  end
-
-  local function with_session()
-    env.ns.db.global.events.e1 = event("e1", "Molten Core", { status = "open" })
-    env.ns.db.global.events.e1.loot = {
-      s1 = {
-        sessionId = "s1",
-        itemId = 5,
-        itemName = "Sword",
-        status = "open",
-        rev = 1,
-        updatedAt = 3,
-        candidates = { ["Ann-Realm"] = { need = "main", spec = "Tank", rev = 1, updatedAt = 1 } },
-        votes = {},
-      },
-      s2 = {
-        sessionId = "s2",
-        itemId = 6,
-        itemName = "Shield",
-        status = "open",
-        rev = 1,
-        updatedAt = 4,
-        candidates = {},
-        votes = {},
-      },
-    }
-  end
-
   describe("export and import", function()
     local function stub_transfer()
       _G.LibStub = function()
@@ -3585,126 +3358,6 @@ describe("Window smoke test: secondary windows", function()
       env = build("Member")
       env.ns.UI.OpenSettings()
       assert.is_true(env.ns.Kit.Popup.Get(1):IsOpen())
-    end)
-  end)
-
-  describe("loot popup", function()
-    local function handlers(log)
-      return {
-        answer = function(entry, need)
-          log[#log + 1] = entry.sessionId .. ":" .. need
-        end,
-        pass = function(entry)
-          log[#log + 1] = entry.sessionId .. ":pass"
-        end,
-        timeLeft = function(sessionId)
-          return sessionId == "s1" and 15 or nil
-        end,
-        timeout = 30,
-        spec = "Tank",
-        footer = "Nothing is sent until you click a button.",
-      }
-    end
-
-    it("draws a row per item with the answers, the spec, the countdown and the footer", function()
-      env = build("Member")
-      load_file("UI/LootPopup.lua")
-      local root = env.ns.Kit.Stack(nil, {})
-      local log = {}
-      env.ns.LootPopup.Draw(root, {
-        { sessionId = "s1", itemId = 5, itemName = "Sword", eventTitle = "Molten Core" },
-        { sessionId = "s2", itemId = 6, itemName = "Shield", eventTitle = "Molten Core" },
-      }, handlers(log))
-      local items = FakeKit.find_all(root, "ItemLabel")
-      assert.are.equal("Shield", items[1].opts.text)
-      assert.are.equal("Sword", items[2].opts.text)
-      assert.is_truthy(FakeKit.text(root):find("Spec: Tank (from your profile)", 1, true))
-      assert.are.equal(1, #FakeKit.find_all(root, "ProgressBar"))
-      assert.are.equal(0.5, FakeKit.find(root, "ProgressBar").opts.value)
-      local function buttons(text)
-        return FakeKit.find_all(root, "Button", function(node)
-          return node.opts.text == text
-        end)
-      end
-      FakeKit.press(buttons("Off spec")[2])
-      FakeKit.press(buttons("Pass")[1])
-      assert.are.same({ "s1:off", "s2:pass" }, log)
-      assert.is_truthy(FakeKit.text(root):find("Nothing is sent", 1, true))
-    end)
-
-    it("scrolls when more than three items are waiting", function()
-      env = build("Member")
-      load_file("UI/LootPopup.lua")
-      local root = env.ns.Kit.Stack(nil, {})
-      local entries = {}
-      for index = 1, 5 do
-        entries[index] = { sessionId = "s" .. index, itemId = index, itemName = "Item " .. index, eventTitle = "Raid" }
-      end
-      env.ns.LootPopup.Draw(root, entries, handlers({}))
-      assert.is_truthy(FakeKit.find(root, "ScrollArea"))
-    end)
-  end)
-
-  describe("voting window", function()
-    local function open_voting(rank)
-      env = build(rank)
-      with_session()
-      env.ns.VotingFrame = nil
-      load_file("UI/VotingFrame.lua")
-      env.ns.VotingFrame.Show()
-      return env.page()
-    end
-
-    -- Picks a session in the list on the left by its item.
-    local function select_item(name)
-      for _, row in ipairs(FakeKit.find_all(env.page(), "NavRow")) do
-        if row.opts.text:find(name, 1, true) then
-          FakeKit.press(row)
-        end
-      end
-    end
-
-    it("lists the open sessions on the left and the candidates in the shared table", function()
-      local page = open_voting("Council")
-      assert.are.equal(2, #FakeKit.find_all(page, "NavRow"))
-      assert.is_truthy(env.text():find("Molten Core", 1, true))
-      select_item("Sword")
-      assert.is_truthy(FakeKit.find(env.page(), "Table"))
-    end)
-
-    it("shows the other session when it is selected", function()
-      open_voting("Council")
-      select_item("Shield")
-      assert.is_truthy(env.text():find("no candidates yet", 1, true))
-    end)
-
-    it("votes from a row and reports in the window", function()
-      open_voting("Council")
-      select_item("Sword")
-      local rows = FakeKit.find(env.page(), "Table").opts.rows
-      local vote = rows[1].cells.vote
-      assert.is_truthy(vote)
-      vote.opts.onClick()
-      assert.are.equal("SendLootVote", env.sent[#env.sent])
-      assert.is_truthy(FakeKit.find(env.page(), "Banner"))
-    end)
-
-    it("closes a session only after a second click", function()
-      open_voting("Council")
-      select_item("Sword")
-      FakeKit.press(FakeKit.find(env.page(), "Button", "Close without awarding"))
-      local confirm = FakeKit.find(env.page(), "Button", "Confirm: close without awarding")
-      assert.is_truthy(confirm)
-      FakeKit.press(confirm)
-      assert.are.equal("closed", env.ns.db.global.events.e1.loot.s1.status)
-    end)
-
-    it("says so when no session is open", function()
-      env = build("Council")
-      env.ns.VotingFrame = nil
-      load_file("UI/VotingFrame.lua")
-      env.ns.VotingFrame.Show()
-      assert.is_truthy(env.text():find("No loot sessions are open.", 1, true))
     end)
   end)
 end)
@@ -4374,27 +4027,6 @@ describe("Window redraws and closing", function()
     env.ns.UI.Redraw()
     assert.is_true(#env.ns.Kit.fake.nodes > count)
     assert.are.equal(commits + 1, env.ns.Kit.fake.commits)
-  end)
-
-  it("fans the loot changes out at most once per interval", function()
-    env = build("GM")
-    local calls = 0
-    env.ns.UI.lootListeners = {
-      function()
-        calls = calls + 1
-      end,
-    }
-    env.timers = {}
-    env.ns.UI.LootChanged()
-    env.ns.UI.LootChanged()
-    env.ns.UI.LootChanged()
-    assert.are.equal(1, calls)
-    assert.are.equal(1, #env.timers)
-    env.ns.Platform.Now = function()
-      return 5
-    end
-    env.timers[1]()
-    assert.are.equal(2, calls)
   end)
 
   it("forgets the banner and the armed action when the window closes", function()

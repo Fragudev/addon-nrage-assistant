@@ -37,7 +37,6 @@ function Comm.New(deps)
     roleOf = deps.roleOf,
     ownRole = deps.ownRole,
     isOnline = deps.isOnline,
-    onLootChange = deps.onLootChange,
     onEventChange = deps.onEventChange,
     pvpStats = deps.pvpStats or {},
     pvpResets = deps.pvpResets or {},
@@ -697,9 +696,7 @@ function Comm:HandleRaid(sender, message)
     rosters = self.rosters,
   }
   local ok, reason = ns.EventSync.Apply(ctx, message, sender, self.roleOf(sender))
-  if ok and self.onLootChange and message.t:sub(1, 5) == "LOOT_" then
-    self.onLootChange(message.t)
-  elseif ok and self.onEventChange then
+  if ok and self.onEventChange then
     self.onEventChange(message.t)
   end
   return ok, reason
@@ -1148,29 +1145,6 @@ function Comm:SendAssignment(eventId, assignment)
   return self:Send("ASSIGN_UPSERT", payload, ("AS:%s:%s"):format(eventId, assignment.assignmentId))
 end
 
-function Comm:SendLootSession(eventId, session)
-  local payload = ns.LootSync.SessionPayload(eventId, session)
-  return self:Send("LOOT_SESSION", payload, ("LS:%s:%s"):format(eventId, session.sessionId))
-end
-
-function Comm:SendLootAward(eventId, session)
-  if not session.award then
-    return false, "no_award"
-  end
-  local payload = ns.LootSync.AwardPayload(eventId, session)
-  return self:Send("LOOT_AWARD", payload, ("LA:%s:%s"):format(eventId, session.sessionId))
-end
-
-function Comm:SendLootCandidate(eventId, sessionId, candidate)
-  local payload = ns.LootSync.CandidatePayload(eventId, sessionId, candidate)
-  return self:Send("LOOT_CANDIDATE", payload, ("LC:%s:%s"):format(eventId, sessionId))
-end
-
-function Comm:SendLootVote(eventId, sessionId, vote)
-  local payload = ns.LootSync.VotePayload(eventId, sessionId, vote)
-  return self:Send("LOOT_VOTE", payload, ("LV:%s:%s"):format(eventId, sessionId))
-end
-
 -- The own counters. Keyed, so a newer message replaces one still waiting in the queue.
 -- The own progress in the missions. Live only: refused during the lockdown instead of queued, because the next one
 -- carries the current numbers. Keyed, so it never piles up.
@@ -1567,11 +1541,6 @@ function Comm.Start()
     isOnline = function(name)
       local entry = ns.guildRoster and ns.guildRoster:Lookup(name)
       return entry and entry.online
-    end,
-    onLootChange = function()
-      if ns.UI and ns.UI.LootChanged then
-        ns.UI.LootChanged()
-      end
     end,
     onEventChange = function()
       if ns.UI and ns.UI.EventsChanged then

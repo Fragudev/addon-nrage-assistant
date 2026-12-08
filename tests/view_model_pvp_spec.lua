@@ -19,8 +19,6 @@ local function load_view_model(locale)
     "Domain/RecipeService",
     "Domain/EventModel",
     "Domain/EventService",
-    "Domain/LootModel",
-    "Domain/LootService",
     "Domain/BlacklistService",
     "Domain/ReadinessRules",
     "Domain/Professions",

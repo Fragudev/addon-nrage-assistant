@@ -69,7 +69,6 @@ local function with_events(env)
       updatedAt = 1,
       attendance = {},
       assignments = assignments or {},
-      loot = {},
     }
   end
   add("ev-1", "This week", 1000, {

@@ -1425,26 +1425,6 @@ end
 local loadedShown = false
 local startupFailureShown = false
 
--- The popups build their controller on every call: once only, like the other Start functions.
-local lootPopupStarted = false
-local votingFrameStarted = false
-
-local function StartLootPopup()
-  if lootPopupStarted then
-    return
-  end
-  lootPopupStarted = true
-  ns.LootPopup.Start()
-end
-
-local function StartVotingFrame()
-  if votingFrameStarted then
-    return
-  end
-  votingFrameStarted = true
-  ns.VotingFrame.Start()
-end
-
 -- The guild roster is built once; a later activation only asks the client for fresh data.
 local function StartGuildRoster()
   if not ns.guildRoster then
@@ -1510,8 +1490,6 @@ local ACTIVATION_STEPS = {
   },
   { name = "roster", run = StartGuildRoster },
   { name = "pvpSeason", run = StartPvPSeason },
-  { name = "lootPopup", run = StartLootPopup },
-  { name = "votingFrame", run = StartVotingFrame },
   { name = "pvp", run = StartPvP },
   { name = "blacklist", run = StartBlacklist },
   { name = "position", run = StartPosition },

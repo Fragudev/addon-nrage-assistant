@@ -619,19 +619,6 @@ local function reportsTab(parent, event, events)
       { key = "detail", title = L("States"), weight = 3 },
     }, rows)
   end
-  local loot = Kit.Card(parent, { title = L("Loot"), gap = 10 })
-  Kit.Label(loot, { text = data.loot.note, color = "muted", wrap = true })
-  if #data.loot.rows > 0 then
-    local rows = {}
-    for _, row in ipairs(data.loot.rows) do
-      rows[#rows + 1] = { cells = row }
-    end
-    reportTable(loot, {
-      { key = "name", title = L("Name"), weight = 2 },
-      { key = "awards", title = L("Awards"), width = 70, align = "RIGHT" },
-      { key = "items", title = L("Items"), weight = 4 },
-    }, rows)
-  end
 end
 
 -- ---------------------------------------------------------------------------------------------------------------

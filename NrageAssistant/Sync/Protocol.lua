@@ -189,82 +189,6 @@ local function validateDelete(payload)
   return clean
 end
 
--- Loot council. As with the raid operations, authority is not in the payload and neither is the
--- author: a candidate or a voter is always the sender.
-local function validateLootSession(payload)
-  if not (isId(payload.eventId) and isId(payload.sessionId) and validateRevision(payload)) then
-    return nil
-  end
-  local item = ns.LootModel.ValidateItem(payload)
-  if not item or not (payload.status == "open" or payload.status == "closed") then
-    return nil
-  end
-  return {
-    eventId = payload.eventId,
-    sessionId = payload.sessionId,
-    rev = payload.rev,
-    updatedAt = payload.updatedAt,
-    itemId = item.itemId,
-    itemName = item.itemName,
-    status = payload.status,
-  }
-end
-
-local function validateLootAward(payload)
-  if not (isId(payload.eventId) and isId(payload.sessionId) and validateRevision(payload)) then
-    return nil
-  end
-  local item = ns.LootModel.ValidateItem(payload)
-  if not (item and ns.LootModel.IsCharacterKey(payload.characterKey) and ns.LootModel.IsReason(payload.reason)) then
-    return nil
-  end
-  return {
-    eventId = payload.eventId,
-    sessionId = payload.sessionId,
-    rev = payload.rev,
-    updatedAt = payload.updatedAt,
-    itemId = item.itemId,
-    itemName = item.itemName,
-    characterKey = payload.characterKey,
-    reason = payload.reason,
-  }
-end
-
-local function validateLootCandidate(payload)
-  if not (isId(payload.eventId) and isId(payload.sessionId) and validateRevision(payload)) then
-    return nil
-  end
-  local candidate = ns.LootModel.ValidateCandidate(payload)
-  if not candidate then
-    return nil
-  end
-  return {
-    eventId = payload.eventId,
-    sessionId = payload.sessionId,
-    rev = payload.rev,
-    updatedAt = payload.updatedAt,
-    spec = candidate.spec,
-    need = candidate.need,
-    upgrade = candidate.upgrade,
-  }
-end
-
-local function validateLootVote(payload)
-  if not (isId(payload.eventId) and isId(payload.sessionId) and validateRevision(payload)) then
-    return nil
-  end
-  if not ns.LootModel.IsCharacterKey(payload.target) then
-    return nil
-  end
-  return {
-    eventId = payload.eventId,
-    sessionId = payload.sessionId,
-    rev = payload.rev,
-    updatedAt = payload.updatedAt,
-    target = payload.target,
-  }
-end
-
 -- PvP counters. As with PROFILE, the record belongs to the sender: there is no name in PVP_STATS, and a member
 -- can only ever publish their own. A reset names its target but is accepted from an admin only.
 local function validatePair(pair)
@@ -727,10 +651,6 @@ end
 local VALIDATORS = {
   HELLO = validateHello,
   PROFILE = validateProfile,
-  LOOT_SESSION = validateLootSession,
-  LOOT_AWARD = validateLootAward,
-  LOOT_CANDIDATE = validateLootCandidate,
-  LOOT_VOTE = validateLootVote,
   PVP_STATS = validatePvPStats,
   PVP_RESET = validatePvPReset,
   PVP_KILL = validatePvPKill,

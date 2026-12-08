@@ -9,32 +9,6 @@ local UI = {}
 local Kit = ns.Kit
 local L = ns.L
 
--- The loot screens that want to know when loot changes, here or on a received message. Each registers its
--- refresh function; UI.LootChanged calls them all.
-UI.lootListeners = {}
-
-local LOOT_REDRAW_SECONDS = 0.25
-local lootThrottle
-
--- Loot changed here or on a received message (a council opening a session sends a burst): the listeners run at most
--- once per LOOT_REDRAW_SECONDS.
-function UI.LootChanged()
-  lootThrottle = lootThrottle
-    or ns.Throttle.New({
-      run = function()
-        for _, listener in ipairs(UI.lootListeners) do
-          listener()
-        end
-      end,
-      now = function()
-        return ns.Platform.Now()
-      end,
-      schedule = C_Timer.After,
-      interval = LOOT_REDRAW_SECONDS,
-    })
-  lootThrottle:Call()
-end
-
 local PAGE_PAD = { 30, 26, 30, 26 }
 -- The drag handle of the sidebar: how wide it is, and how much of it sits inside the sidebar (the rest overlaps the
 -- padding of the page, so it never covers the scroll bar of the menu).

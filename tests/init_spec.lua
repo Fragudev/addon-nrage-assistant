@@ -73,8 +73,6 @@ local function build()
   platform.ServerTime = os.time
   spy(ns.MinimapButton, "Create", "minimap")
   spy(ns.MinimapButton, "Refresh", "minimapRefresh")
-  spy(ns.LootPopup, "Start", "lootPopup")
-  spy(ns.VotingFrame, "Start", "votingFrame")
   spy(ns.LfgPopup, "Start", "lfgPopup")
   ns.GuildRoster.New = function()
     calls[#calls + 1] = "roster"
@@ -150,21 +148,21 @@ describe("Init", function()
       env.fire("PLAYER_LOGIN")
       assert.is_true(env.ns.active)
       assert.are.same({}, env.ns.startupErrors)
-      assert.are.same({ "comm", "minimap", "roster", "lootPopup", "votingFrame", "lfgPopup" }, env.calls)
+      assert.are.same({ "comm", "minimap", "roster", "lfgPopup" }, env.calls)
       assert.are.equal(1, env.loadedMessages())
     end)
 
     it("keeps starting the later steps when one raises, and tells the user once", function()
-      env.ns.LootPopup.Start = function()
+      env.ns.MinimapButton.Create = function()
         error("boom")
       end
       env.fire("ADDON_LOADED", "NrageAssistant")
       env.fire("PLAYER_LOGIN")
       assert.is_true(env.ns.active)
       assert.is_true(env.lootFrames() == 1)
-      assert.are.equal("lootPopup", env.ns.startupErrors[1].step)
+      assert.are.equal("minimap", env.ns.startupErrors[1].step)
       assert.is_truthy(env.ns.startupErrors[1].error:find("boom", 1, true))
-      assert.is_truthy(table.concat(env.calls, ","):find("votingFrame", 1, true))
+      assert.is_truthy(table.concat(env.calls, ","):find("roster", 1, true))
       local failures = 0
       for _, line in ipairs(env.printed) do
         if line:find("could not start", 1, true) then
@@ -213,8 +211,6 @@ describe("Init", function()
       for _, label in ipairs(env.calls) do
         starts[label] = (starts[label] or 0) + 1
       end
-      assert.are.equal(1, starts.lootPopup)
-      assert.are.equal(1, starts.votingFrame)
       assert.are.equal(1, starts.roster)
       assert.are.equal(1, starts.rosterReset)
     end)
@@ -1138,10 +1134,8 @@ describe("Init modules", function()
     env.fire("PLAYER_LOGIN")
     assert.is_true(env.ns.active)
     local ran = table.concat(env.calls, ",")
-    assert.is_nil(ran:find("lootPopup", 1, true))
-    assert.is_nil(ran:find("votingFrame", 1, true))
     assert.is_truthy(ran:find("comm", 1, true))
-    assert.are.same({ "lootPopup", "votingFrame", "bossLoot" }, env.ns.skippedSteps)
+    assert.are.same({ "bossLoot" }, env.ns.skippedSteps)
   end)
 
   it("lists no skipped step when every module is on", function()
