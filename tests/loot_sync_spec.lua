@@ -368,6 +368,14 @@ describe("LootSync SR_RESERVE", function()
     local _ = author
   end)
 
+  it("is accepted again once the open session is older than the stale limit", function()
+    local _, ctx = officer()
+    local session = assert(LootService.OpenSession(ctx, R, { attendees = { A } }))
+    assert.is_true(deliver(receiver, "SR_SESSION", LootSync.SessionPayload(R, session), "Boss", "officer"))
+    receiver.clock = session.openedAt + Constants.LOOT_SESSION_STALE_SECONDS
+    assert.is_true(deliver(receiver, "SR_RESERVE", reserve_payload(A, { 10 }), A, "roster"))
+  end)
+
   it("is not locked by the open session of another roster", function()
     local _, ctx = officer()
     local session = assert(LootService.OpenSession(ctx, R, { attendees = { A } }))

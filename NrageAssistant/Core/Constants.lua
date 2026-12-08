@@ -167,6 +167,9 @@ ns.Constants = {
   LOOT_HARD_PLAYERS_MAX = 20,
   LOOT_RESERVE_PLAYERS_MAX = 100,
   LOOT_SESSIONS_MAX = 60,
+  -- A session open longer than this no longer locks reservations nor blocks a new session: a missed close cannot
+  -- leave a roster locked. Longer than any raid night.
+  LOOT_SESSION_STALE_SECONDS = 12 * 60 * 60,
   LOOT_ATTENDEES_MAX = 60,
   LOOT_AWARDS_MAX = 1000,
   LOOT_ADJUSTMENTS_MAX = 300,

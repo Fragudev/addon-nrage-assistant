@@ -92,17 +92,8 @@ local function guard(ctx, sender, role, action, rosterId)
   return nil
 end
 
-local function isOpen(session)
-  return session.closedAt == nil
-end
-
-local function openSession(data)
-  for sessionId, session in pairs(data.sessions) do
-    if isOpen(session) then
-      return session, sessionId
-    end
-  end
-  return nil
+local function openSession(ctx, data)
+  return ns.LootService.OpenSessionOf(data, ctx.now())
 end
 
 local function stampReceived(record, payload, updatedAt, sender)
@@ -148,7 +139,7 @@ local function applyReserve(ctx, payload, sender, role)
     return false, denied
   end
   local data = view(ctx, payload.rosterId)
-  if openSession(data) then
+  if openSession(ctx, data) then
     return false, "locked"
   end
   local record, reason, updatedAt =
@@ -235,7 +226,7 @@ local function applySession(ctx, payload, sender, role)
   end
   local data = view(ctx, payload.rosterId)
   -- One open session per roster: a second one that is not the same session is refused.
-  local open, openId = openSession(data)
+  local open, openId = openSession(ctx, data)
   if payload.closedAt == nil and open and openId ~= payload.sessionId then
     return false, "already_open"
   end

@@ -77,13 +77,19 @@ local function isOpen(session)
   return session.closedAt == nil
 end
 
-local function openSession(data)
-  for sessionId, session in pairs(data.sessions) do
-    if isOpen(session) then
+-- The open session of a roster that still counts (locks reservations, blocks a second one), and its id; nil when
+-- none. A session left open past LOOT_SESSION_STALE_SECONDS (a close that never arrived) no longer counts.
+function LootService.OpenSessionOf(data, now)
+  for sessionId, session in pairs(data.sessions or {}) do
+    if isOpen(session) and now - (session.openedAt or 0) < C.LOOT_SESSION_STALE_SECONDS then
       return session, sessionId
     end
   end
   return nil
+end
+
+local function openSession(ctx, data)
+  return LootService.OpenSessionOf(data, ctx.now())
 end
 
 local function contains(list, value)
@@ -237,7 +243,7 @@ function LootService.SetReserve(ctx, rosterId, player, fields)
     return nil, reason
   end
   local data = view(ctx, rosterId)
-  if openSession(data) then
+  if openSession(ctx, data) then
     return nil, "locked"
   end
   for _, itemId in ipairs(clean.items) do
@@ -284,7 +290,7 @@ function LootService.OpenSession(ctx, rosterId, fields)
     return nil, reason
   end
   local data = view(ctx, rosterId)
-  if openSession(data) then
+  if openSession(ctx, data) then
     return nil, "already_open"
   end
   if countKeys(data.sessions) >= C.LOOT_SESSIONS_MAX then

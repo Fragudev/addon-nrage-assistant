@@ -137,6 +137,19 @@ describe("LootService reservations", function()
     assert.is_table(reserve(ctx, A, { 10 }))
   end)
 
+  it(
+    "stops locking once the open session is older than the stale limit, so a missed close cannot block reserves",
+    function()
+      local ctx = world()
+      assert(Service.OpenSession(ctx, ROSTER, { attendees = { A } }))
+      ctx.clock = ctx.clock + Constants.LOOT_SESSION_STALE_SECONDS - 1
+      assert.are.equal("locked", select(2, reserve(ctx, A, { 10 })))
+      ctx.clock = ctx.clock + 1
+      assert.is_table(reserve(ctx, A, { 10 }))
+      assert.is_table(Service.OpenSession(ctx, ROSTER, { attendees = { A } }))
+    end
+  )
+
   it("keeps since for an item that stays and restarts it when it is dropped and added again", function()
     local ctx = world()
     ctx.week = 1
