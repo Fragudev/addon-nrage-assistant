@@ -1,0 +1,53 @@
+NrageAssistant/Core/Constants.lua
+  s_245ed9d22446d0::t_e1ec1df76a136a 39,174-176
+NrageAssistant/Core/Init.lua
+  s_245ed9d22446d0::t_c659c0e65efe2f 1232-1286,1553-1559
+NrageAssistant/Core/Platform.lua
+  s_245ed9d22446d0::t_6517e0b300c680 1640-1690
+NrageAssistant/Domain/LootService.lua
+  s_245ed9d22446d0::t_b2866fe3b80fac 365-386,426,433-435,476
+NrageAssistant/Domain/LootSession.lua
+  s_245ed9d22446d0::t_88c813cfc29180 1-703
+NrageAssistant/NrageAssistant.toc
+  s_245ed9d22446d0::t_75025c110478ce 45,91
+NrageAssistant/Sync/Comm.lua
+  s_245ed9d22446d0::t_9b285d77324cf1 19-20,43-45,525-529,657,674-676,710-712,715-719,1168-1238,1621-1633
+NrageAssistant/Sync/LootSync.lua
+  s_245ed9d22446d0::t_cd8b8102dd6e7d 1-620
+NrageAssistant/Sync/Protocol.lua
+  s_245ed9d22446d0::t_c9bc712306c201 651-866,908-917
+NrageAssistant/Sync/Transfer.lua
+  s_245ed9d22446d0::t_e0931d0813cb71 23-25,45-50,71,73,141-142,160-162,221-225,353-355,367,469-470,472-473,479-481
+docs/PROTOCOL.md
+  s_245ed9d22446d0::t_543bd83a467861 43-44,92-101,103,174-206,607,630,647,654
+tests/comm_spec.lua
+  s_245ed9d22446d0::t_f5ec847e0db5fd 26-27,35,83-86,139-148,3171-3392
+tests/init_spec.lua
+  s_245ed9d22446d0::t_0bae09c56d214a 1156-1262
+tests/loot_session_spec.lua
+  s_245ed9d22446d0::t_353becacc25921 1-1096
+tests/loot_sync_spec.lua
+  s_245ed9d22446d0::t_7d78fba0b68b34 1-944
+tests/platform_unmeasured_spec.lua
+  s_245ed9d22446d0::t_793b5cde27bb49 733-804
+tests/protocol_spec.lua
+  s_245ed9d22446d0::t_00186df11b3ca3 13,1153-1566
+tests/transfer_spec.lua
+  s_245ed9d22446d0::t_5c929550346155 24-25,29,936-1132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0bd21bc85d7a7942503ce7d10fd3c0b005dd74e8",
+  "prompts": {},
+  "sessions": {
+    "s_245ed9d22446d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "03c50c9b-9cea-440b-b472-4c51cc430f0c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Francis Gutiérrez <fragudev@gmail.com>"
+    }
+  }
+}
