@@ -362,6 +362,28 @@ end
 -- Awards, undo and adjustments
 --------------------------------------------------------------------------------
 
+-- Takes the item the winner of `award` had reserved out of their reservation (a free award has no winner), and
+-- remembers the week it was reserved since in `award.since`, so an undo can put it back. A received award does the
+-- same (LootSync), so every client ends with the same reservation.
+function LootService.ConsumeReservation(ctx, data, award)
+  local reservation = award.winner and award.tier ~= "free" and data.reserves[award.winner]
+  if not (reservation and contains(reservation.items, award.itemId)) then
+    return
+  end
+  award.since = reservation.since and reservation.since[award.itemId]
+  local items = {}
+  for _, itemId in ipairs(reservation.items) do
+    if itemId ~= award.itemId then
+      items[#items + 1] = itemId
+    end
+  end
+  reservation.items = items
+  if reservation.since then
+    reservation.since[award.itemId] = nil
+  end
+  stamp(ctx, reservation)
+end
+
 -- Confirms an award in an open session. fields = { sessionId, itemId, winner, tier, snapshot, override = reason? }.
 -- The +1 is decided here, not by the caller: only an unreserved main spec win ("ms") gives one. Choosing somebody
 -- else than the proposed winner of the snapshot needs an `override` reason. Winning an item a player had reserved
@@ -401,29 +423,16 @@ function LootService.RecordAward(ctx, rosterId, fields)
     by = ctx.actor,
     at = ctx.now(),
   }
-  local reservation = clean.winner and clean.tier ~= "free" and data.reserves[clean.winner]
-  if reservation and contains(reservation.items, clean.itemId) then
-    award.since = reservation.since and reservation.since[clean.itemId]
-    local items = {}
-    for _, itemId in ipairs(reservation.items) do
-      if itemId ~= clean.itemId then
-        items[#items + 1] = itemId
-      end
-    end
-    reservation.items = items
-    if reservation.since then
-      reservation.since[clean.itemId] = nil
-    end
-    stamp(ctx, reservation)
-  end
+  LootService.ConsumeReservation(ctx, data, award)
   stamp(ctx, award)
   data.awards[award.awardId] = award
   save(ctx, rosterId, data)
   return award
 end
 
--- Puts a consumed reservation back with its original week, when the player still has room for it.
-local function restoreReservation(ctx, data, award)
+-- Puts a consumed reservation back with its original week, when the player still has room for it. A received undo
+-- does the same (LootSync).
+function LootService.RestoreReservation(ctx, data, award)
   if not (award.since and award.winner) or data.hard[award.itemId] then
     return
   end
@@ -464,7 +473,7 @@ function LootService.UndoAward(ctx, rosterId, awardId, reason)
   award.undoneBy = ctx.actor
   award.undoneAt = ctx.now()
   stamp(ctx, award)
-  restoreReservation(ctx, data, award)
+  LootService.RestoreReservation(ctx, data, award)
   save(ctx, rosterId, data)
   return award
 end

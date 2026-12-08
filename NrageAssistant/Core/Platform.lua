@@ -1637,6 +1637,57 @@ function Platform.LootWindowAvailable()
   return GetNumLootItems ~= nil and GetLootSlotLink ~= nil
 end
 
+-- Loot rolls (docs/LOOT_SR_PLAN.md section 6). The line the client prints for a /roll is the global RANDOM_ROLL_RESULT
+-- ("%s rolls %d (%d-%d)" in English, another text on the other clients), so the pattern is built from it and never from
+-- an English string. The pattern is made once per value of the global. A global that is missing, has other
+-- placeholders than a name and three numbers in that order, or uses positional ones ("%1$s") gives no pattern: the
+-- loot master enters the rolls by hand. Not measured on Forever yet (API_NOTES).
+local rollFormat, rollPattern
+
+local function buildRollPattern(format)
+  local specs = {}
+  for spec in format:gsub("%%%%", ""):gmatch("%%(%a)") do
+    specs[#specs + 1] = spec
+  end
+  if table.concat(specs) ~= "sddd" or format:find("%%%%") then
+    return nil
+  end
+  local escaped = format:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+  escaped = escaped:gsub("%%%%s", "(.+)"):gsub("%%%%d", "(%%d+)")
+  return "^" .. escaped .. "$"
+end
+
+local function currentRollPattern()
+  -- Read through _G: the global is only there on the client.
+  local format = _G.RANDOM_ROLL_RESULT
+  if type(format) ~= "string" then
+    return nil
+  end
+  if format ~= rollFormat then
+    rollFormat, rollPattern = format, buildRollPattern(format)
+  end
+  return rollPattern
+end
+
+-- true when the client global that formats a /roll line is there and can be read.
+function Platform.RollPatternAvailable()
+  return currentRollPattern() ~= nil
+end
+
+-- Reads a CHAT_MSG_SYSTEM line as a roll: name, roll, low, high (the roll and the range are numbers), or nil when the
+-- line is not one (or when the pattern is not available, or the text is not readable).
+function Platform.ParseRoll(message)
+  local pattern = currentRollPattern()
+  if not pattern or type(message) ~= "string" then
+    return nil
+  end
+  local ok, name, roll, low, high = pcall(string.match, message, pattern)
+  if not (ok and name) then
+    return nil
+  end
+  return name, tonumber(roll), tonumber(low), tonumber(high)
+end
+
 function Platform.GetLootWindowItems()
   if not Platform.LootWindowAvailable() then
     return nil

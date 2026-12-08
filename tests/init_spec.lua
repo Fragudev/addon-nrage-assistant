@@ -1153,3 +1153,110 @@ describe("Init modules", function()
     assert.is_true(env.ns.modules:NeedsReload("loot"))
   end)
 end)
+
+describe("Init soft reserve loot", function()
+  local env
+
+  before_each(function()
+    env = build()
+  end)
+
+  after_each(function()
+    env.restore()
+  end)
+
+  -- Other features listen to one of these two events as well: the loot frame is the one that listens to both.
+  local function isLootFrame(frame)
+    return frame.events.CHAT_MSG_SYSTEM and frame.events.GROUP_ROSTER_UPDATE
+  end
+
+  local function lootFrame()
+    for _, frame in ipairs(env.frames) do
+      if isLootFrame(frame) then
+        return frame
+      end
+    end
+  end
+
+  local function activate()
+    env.fire("ADDON_LOADED", "NrageAssistant")
+    env.fire("PLAYER_LOGIN")
+  end
+
+  it("creates the session controller on the own data and listens to the roll lines and the raid roster", function()
+    activate()
+    assert.is_truthy(env.ns.lootSession)
+    assert.are.equal(env.ns.db.global.loot, env.ns.lootSession.loot)
+    assert.are.equal(env.ns.comm, env.ns.lootSession.comm)
+    local frame = lootFrame()
+    assert.is_truthy(frame)
+    assert.are.same({}, env.ns.startupErrors)
+  end)
+
+  it("hands the roll lines and the raid roster changes to the controller", function()
+    activate()
+    local heard = {}
+    env.ns.lootSession.OnSystemMessage = function(_, text)
+      heard[#heard + 1] = "line:" .. tostring(text)
+    end
+    env.ns.lootSession.OnGroupChanged = function()
+      heard[#heard + 1] = "group"
+    end
+    local frame = lootFrame()
+    frame.OnEvent(frame, "CHAT_MSG_SYSTEM", "Alice rolls 5 (1-100)")
+    frame.OnEvent(frame, "GROUP_ROSTER_UPDATE")
+    assert.are.same({ "line:Alice rolls 5 (1-100)", "group" }, heard)
+  end)
+
+  it("does nothing while the Loot module is off, or the addon is not active", function()
+    activate()
+    local heard = 0
+    env.ns.lootSession.OnSystemMessage = function()
+      heard = heard + 1
+    end
+    env.ns.lootSession.OnGroupChanged = function()
+      heard = heard + 1
+    end
+    local frame = lootFrame()
+    env.ns.Settings.SetModuleOff(env.ns.db, "loot", true)
+    frame.OnEvent(frame, "CHAT_MSG_SYSTEM", "Alice rolls 5 (1-100)")
+    frame.OnEvent(frame, "GROUP_ROSTER_UPDATE")
+    env.ns.Settings.SetModuleOff(env.ns.db, "loot", false)
+    env.ns.active = false
+    frame.OnEvent(frame, "CHAT_MSG_SYSTEM", "Alice rolls 5 (1-100)")
+    assert.are.equal(0, heard)
+  end)
+
+  it("does not create it when the Loot module is off at login, and only once otherwise", function()
+    env.fire("ADDON_LOADED", "NrageAssistant")
+    env.ns.Settings.SetModuleOff(env.ns.db, "loot", true)
+    env.fire("PLAYER_LOGIN")
+    assert.is_nil(env.ns.lootSession)
+    assert.is_nil(lootFrame())
+
+    local again = build()
+    again.fire("ADDON_LOADED", "NrageAssistant")
+    again.fire("PLAYER_LOGIN")
+    local first = again.ns.lootSession
+    again.fire("PLAYER_GUILD_UPDATE")
+    assert.are.equal(first, again.ns.lootSession)
+    local frames = 0
+    for _, frame in ipairs(again.frames) do
+      if isLootFrame(frame) then
+        frames = frames + 1
+      end
+    end
+    assert.are.equal(1, frames)
+    again.restore()
+  end)
+
+  it("takes up the session the player left open before a reload", function()
+    env.fire("ADDON_LOADED", "NrageAssistant")
+    local me = env.ns.Platform.GetIdentityKey()
+    env.ns.db.global.loot.r1 = {
+      sessions = { s1 = { sessionId = "s1", attendees = {}, week = 1, openedAt = 1, by = me, rev = 1 } },
+    }
+    env.fire("PLAYER_LOGIN")
+    assert.are.equal("s1", env.ns.lootSession:State().session.sessionId)
+  end)
+end)

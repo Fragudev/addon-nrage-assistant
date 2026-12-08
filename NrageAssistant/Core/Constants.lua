@@ -36,7 +36,7 @@ ns.Constants = {
 
   -- Wire protocol. Major mismatches are rejected; minor versions only add optional fields.
   PROTOCOL_MAJOR = 1,
-  PROTOCOL_MINOR = 18,
+  PROTOCOL_MINOR = 19,
   -- Bounds applied before anything is decoded or deserialized from the wire.
   MAX_ENCODED_BYTES = 4096,
   MAX_DECOMPRESSED_BYTES = 32768,
@@ -171,6 +171,9 @@ ns.Constants = {
   LOOT_AWARDS_MAX = 1000,
   LOOT_ADJUSTMENTS_MAX = 300,
   LOOT_SNAPSHOT_CANDIDATES_MAX = 60,
+  LOOT_SNAPSHOT_MAX = 400, -- loot records a snapshot for a late joiner carries (config first, then the newest history)
+  LOOT_ROLL_MIN = 1,
+  LOOT_ROLL_MAX = 100, -- the only /roll range the loot rolls accept
   EVENT_RETENTION_SECONDS = 90 * 24 * 3600,
   -- A tombstone outlives the retention of the events (plus a margin), or a client that was away would bring a
   -- deleted record back. The cap leaves room for a busy guild over that time.

@@ -10,6 +10,7 @@ local function load_protocol()
   assert(loadfile("NrageAssistant/Domain/LfgModel.lua"))("NrageAssistant", ns)
   assert(loadfile("NrageAssistant/Domain/RankMapModel.lua"))("NrageAssistant", ns)
   assert(loadfile("NrageAssistant/Domain/AnnouncementModel.lua"))("NrageAssistant", ns)
+  assert(loadfile("NrageAssistant/Domain/LootModel.lua"))("NrageAssistant", ns)
   assert(loadfile("NrageAssistant/Sync/Protocol.lua"))("NrageAssistant", ns)
   return ns.Protocol, ns.Constants
 end
@@ -1147,5 +1148,419 @@ describe("Protocol RANK_MAP", function()
       many[index] = { i = index, r = "alter", n = "N" }
     end
     assert.is_nil(rank_map({ rev = 1, updatedAt = 1, ranks = many }))
+  end)
+end)
+
+describe("Protocol soft reserve loot messages (SR_*)", function()
+  local function snapshot()
+    return {
+      stage = "sr",
+      proposed = "Alice",
+      candidates = { { player = "Alice", roll = 40, bonus = 30, plusOnes = 0 }, { player = "Bob", roll = 60 } },
+    }
+  end
+
+  -- A valid payload for each message type.
+  local VALID = {
+    SR_RESERVE = function()
+      return {
+        rosterId = "r1",
+        player = "Alice",
+        items = { 10, 11 },
+        weeks = { 3, 4 },
+        role = "dps",
+        rev = 2,
+        updatedAt = 100,
+      }
+    end,
+    SR_CATALOG = function()
+      return { rosterId = "r1", itemId = 10, itemName = "Thunderfury", rev = 1, updatedAt = 100 }
+    end,
+    SR_HARD = function()
+      return { rosterId = "r1", itemId = 10, players = { "Alice" }, role = "tank", rev = 1, updatedAt = 100 }
+    end,
+    SR_SEASON = function()
+      return { rosterId = "r1", startWeek = 5, rev = 1, updatedAt = 100 }
+    end,
+    SR_SESSION = function()
+      return {
+        rosterId = "r1",
+        sessionId = "s1",
+        eventId = "e1",
+        week = 5,
+        openedAt = 90,
+        attendees = { "Alice", "Bob" },
+        rev = 1,
+        updatedAt = 100,
+      }
+    end,
+    SR_ITEM = function()
+      return { rosterId = "r1", sessionId = "s1", openId = "o1", itemId = 10, itemName = "Thunderfury" }
+    end,
+    SR_RESPONSE = function()
+      return { rosterId = "r1", sessionId = "s1", openId = "o1", itemId = 10, response = "ms" }
+    end,
+    SR_AWARD = function()
+      return {
+        rosterId = "r1",
+        awardId = "a1",
+        sessionId = "s1",
+        itemId = 10,
+        winner = "Alice",
+        tier = "sr",
+        snapshot = snapshot(),
+        week = 5,
+        since = 3,
+        at = 95,
+        rev = 1,
+        updatedAt = 100,
+      }
+    end,
+    SR_UNDO = function()
+      return { rosterId = "r1", awardId = "a1", reason = "wrong player", rev = 2, updatedAt = 120 }
+    end,
+    SR_ADJUST = function()
+      return {
+        rosterId = "r1",
+        adjustmentId = "j1",
+        player = "Alice",
+        delta = 1,
+        reason = "late",
+        week = 5,
+        at = 95,
+        rev = 1,
+        updatedAt = 100,
+      }
+    end,
+  }
+
+  local function validate(messageType, payload)
+    return Protocol.Validate(Protocol.Build(messageType, payload, "id-1"))
+  end
+
+  local TYPES = {}
+  for messageType in pairs(VALID) do
+    TYPES[#TYPES + 1] = messageType
+  end
+  table.sort(TYPES)
+
+  it("accepts a valid payload of every type and keeps its fields", function()
+    for _, messageType in ipairs(TYPES) do
+      local payload = VALID[messageType]()
+      local clean, reason = validate(messageType, payload)
+      assert.is_truthy(clean, messageType .. ": " .. tostring(reason))
+      for key, value in pairs(payload) do
+        if type(value) ~= "table" then
+          assert.are.equal(value, clean.p[key], messageType .. "." .. key)
+        end
+      end
+    end
+  end)
+
+  it("drops unknown fields", function()
+    for _, messageType in ipairs(TYPES) do
+      local payload = VALID[messageType]()
+      payload.extra = "x"
+      local clean = assert(validate(messageType, payload))
+      assert.is_nil(clean.p.extra, messageType)
+    end
+  end)
+
+  it("rejects a payload without a roster, with a bad roster, or that is empty", function()
+    for _, messageType in ipairs(TYPES) do
+      for _, rosterId in ipairs({ "", "a:b", 5, "x y" }) do
+        local payload = VALID[messageType]()
+        payload.rosterId = rosterId
+        assert.is_nil(validate(messageType, payload), messageType .. " roster " .. tostring(rosterId))
+      end
+      local payload = VALID[messageType]()
+      payload.rosterId = nil
+      assert.is_nil(validate(messageType, payload), messageType)
+      assert.is_nil(validate(messageType, {}), messageType)
+    end
+  end)
+
+  it("rejects a bad rev or updatedAt on the records", function()
+    for _, messageType in ipairs({
+      "SR_RESERVE",
+      "SR_CATALOG",
+      "SR_HARD",
+      "SR_SEASON",
+      "SR_SESSION",
+      "SR_AWARD",
+      "SR_UNDO",
+      "SR_ADJUST",
+    }) do
+      for _, change in ipairs({
+        { rev = 0 },
+        { rev = 1.5 },
+        { rev = "1" },
+        { updatedAt = -1 },
+        { updatedAt = 4102444801 },
+      }) do
+        local payload = VALID[messageType]()
+        for key, value in pairs(change) do
+          payload[key] = value
+        end
+        assert.is_nil(validate(messageType, payload), messageType)
+      end
+    end
+  end)
+
+  it("rejects text with escapes or control characters", function()
+    local cases = {
+      { "SR_CATALOG", "itemName", "|cffff0000Red|r" },
+      { "SR_ITEM", "itemName", "line\nbreak" },
+      { "SR_UNDO", "reason", "|Hitem:1|h" },
+      { "SR_ADJUST", "reason", "" },
+      { "SR_RESERVE", "player", "Al:ice" },
+      { "SR_ITEM", "itemName", string.rep("x", Constants.LOOT_ITEM_NAME_MAX + 1) },
+      { "SR_ADJUST", "reason", string.rep("x", Constants.LOOT_REASON_MAX + 1) },
+    }
+    for _, case in ipairs(cases) do
+      local payload = VALID[case[1]]()
+      payload[case[2]] = case[3]
+      assert.is_nil(validate(case[1], payload), case[1] .. "." .. case[2])
+    end
+  end)
+
+  describe("SR_RESERVE", function()
+    it("accepts no items and no role", function()
+      local payload = VALID.SR_RESERVE()
+      payload.items, payload.weeks, payload.role = {}, {}, nil
+      assert.is_truthy(validate("SR_RESERVE", payload))
+    end)
+
+    it("rejects more than two items, repeated items, bad ids and a role that does not exist", function()
+      for _, change in ipairs({
+        { items = { 10, 11, 12 }, weeks = { 1, 1, 1 } },
+        { items = { 10, 10 }, weeks = { 1, 1 } },
+        { items = { 0, 11 } },
+        { items = { "10", 11 } },
+        { role = "healer" },
+        { role = 5 },
+      }) do
+        local payload = VALID.SR_RESERVE()
+        for key, value in pairs(change) do
+          payload[key] = value
+        end
+        assert.is_nil(validate("SR_RESERVE", payload))
+      end
+    end)
+
+    it("needs one valid week for each item", function()
+      for _, weeks in ipairs({ { 3 }, { 3, 4, 5 }, { 3, -1 }, { 3, "x" }, { 3, 1.5 }, {} }) do
+        local payload = VALID.SR_RESERVE()
+        payload.weeks = weeks
+        assert.is_nil(validate("SR_RESERVE", payload))
+      end
+      local payload = VALID.SR_RESERVE()
+      payload.weeks = nil
+      assert.is_nil(validate("SR_RESERVE", payload))
+    end)
+  end)
+
+  describe("SR_CATALOG and SR_HARD", function()
+    it("accept a removal with only the rev", function()
+      for _, messageType in ipairs({ "SR_CATALOG", "SR_HARD" }) do
+        local clean = assert(validate(messageType, { rosterId = "r1", itemId = 10, del = true, rev = 4 }))
+        assert.is_true(clean.p.del)
+        assert.are.equal(4, clean.p.rev)
+        assert.is_nil(clean.p.itemName)
+        assert.is_nil(validate(messageType, { rosterId = "r1", itemId = 10, del = true }))
+      end
+    end)
+
+    it("reject a bad item id, and a catalog item without a name", function()
+      for _, messageType in ipairs({ "SR_CATALOG", "SR_HARD" }) do
+        for _, itemId in ipairs({ 0, -1, 1.5, "10", 10000000 }) do
+          local payload = VALID[messageType]()
+          payload.itemId = itemId
+          assert.is_nil(validate(messageType, payload), messageType)
+        end
+      end
+      local payload = VALID.SR_CATALOG()
+      payload.itemName = nil
+      assert.is_nil(validate("SR_CATALOG", payload))
+    end)
+
+    it("need a target for a hard reserve and reject bad players and roles", function()
+      local function hard(players, role)
+        return { rosterId = "r1", itemId = 10, players = players, role = role, rev = 1, updatedAt = 100 }
+      end
+      assert.is_nil(validate("SR_HARD", hard(nil, nil)))
+      assert.is_nil(validate("SR_HARD", hard({}, nil)))
+      assert.is_nil(validate("SR_HARD", hard({ "Al:ice" }, nil)))
+      assert.is_nil(validate("SR_HARD", hard({ "Alice", "Alice" }, nil)))
+      assert.is_nil(validate("SR_HARD", hard({ "Alice" }, "healer")))
+      assert.is_truthy(validate("SR_HARD", hard({ "Alice" }, nil)))
+      assert.is_truthy(validate("SR_HARD", hard(nil, "heal")))
+      assert.is_truthy(validate("SR_HARD", hard({}, "tank")))
+    end)
+  end)
+
+  describe("SR_SEASON", function()
+    it("rejects a start week out of range", function()
+      for _, startWeek in ipairs({ -1, 1.5, "5", 100001 }) do
+        local payload = VALID.SR_SEASON()
+        payload.startWeek = startWeek
+        assert.is_nil(validate("SR_SEASON", payload))
+      end
+    end)
+  end)
+
+  describe("SR_SESSION", function()
+    it("accepts an open session without an event and a closed one", function()
+      local open = VALID.SR_SESSION()
+      open.eventId = nil
+      assert.is_truthy(validate("SR_SESSION", open))
+      local closed = VALID.SR_SESSION()
+      closed.closedAt = 200
+      assert.are.equal(200, validate("SR_SESSION", closed).p.closedAt)
+    end)
+
+    it("rejects bad attendees, ids, weeks and times", function()
+      local tooMany = {}
+      for index = 1, Constants.LOOT_ATTENDEES_MAX + 1 do
+        tooMany[index] = "P" .. index
+      end
+      for _, change in ipairs({
+        { attendees = tooMany },
+        { attendees = { "Alice", "Alice" } },
+        { attendees = { "Al:ice" } },
+        { attendees = "Alice" },
+        { attendees = false },
+        { sessionId = "a:b" },
+        { eventId = "a b" },
+        { week = -1 },
+        { openedAt = "x" },
+        { closedAt = -5 },
+      }) do
+        local payload = VALID.SR_SESSION()
+        for key, value in pairs(change) do
+          payload[key] = value
+        end
+        if change.attendees == false then
+          payload.attendees = nil
+        end
+        assert.is_nil(validate("SR_SESSION", payload))
+      end
+    end)
+  end)
+
+  describe("SR_ITEM and SR_RESPONSE", function()
+    it("carry no rev, and reject bad ids", function()
+      for _, messageType in ipairs({ "SR_ITEM", "SR_RESPONSE" }) do
+        for _, field in ipairs({ "sessionId", "openId", "itemId" }) do
+          local payload = VALID[messageType]()
+          payload[field] = (field == "itemId") and 0 or "a:b"
+          assert.is_nil(validate(messageType, payload), messageType .. "." .. field)
+        end
+        local payload = VALID[messageType]()
+        payload.openId = nil
+        assert.is_nil(validate(messageType, payload), messageType)
+      end
+    end)
+
+    it("accept every answer the model knows and reject the others", function()
+      for _, response in ipairs({ "take", "pass", "ms", "os" }) do
+        local payload = VALID.SR_RESPONSE()
+        payload.response = response
+        assert.is_truthy(validate("SR_RESPONSE", payload), response)
+      end
+      for _, response in ipairs({ "need", "", 5, "MS" }) do
+        local payload = VALID.SR_RESPONSE()
+        payload.response = response
+        assert.is_nil(validate("SR_RESPONSE", payload), tostring(response))
+      end
+    end)
+  end)
+
+  describe("SR_AWARD", function()
+    it("accepts a free award without a winner and an undone one", function()
+      local free = VALID.SR_AWARD()
+      free.tier, free.winner, free.since, free.snapshot = "free", nil, nil, { stage = "free", candidates = {} }
+      assert.is_truthy(validate("SR_AWARD", free))
+      local undone = VALID.SR_AWARD()
+      undone.undone, undone.undoneAt = "wrong player", 130
+      local clean = validate("SR_AWARD", undone)
+      assert.are.equal("wrong player", clean.p.undone)
+      assert.are.equal(130, clean.p.undoneAt)
+    end)
+
+    it("rejects a bad tier, winner, snapshot, week or time", function()
+      for _, change in ipairs({
+        { tier = "need" },
+        { winner = false },
+        { winner = "Al:ice" },
+        { snapshot = false },
+        { snapshot = { stage = "sr", candidates = { { player = "Al:ice" } } } },
+        { week = -1 },
+        { at = "x" },
+        { since = -1 },
+        { undone = "x" },
+        { awardId = "a:b" },
+      }) do
+        local payload = VALID.SR_AWARD()
+        for key, value in pairs(change) do
+          payload[key] = value
+        end
+        if change.winner == false then
+          payload.winner = nil
+        end
+        if change.snapshot == false then
+          payload.snapshot = nil
+        end
+        assert.is_nil(validate("SR_AWARD", payload), next(change))
+      end
+    end)
+
+    it("rejects a winner other than the proposal without an override reason", function()
+      local payload = VALID.SR_AWARD()
+      payload.winner = "Bob"
+      assert.is_nil(validate("SR_AWARD", payload))
+      payload.override = "tank needs it"
+      assert.are.equal("tank needs it", validate("SR_AWARD", payload).p.override)
+    end)
+  end)
+
+  describe("SR_UNDO and SR_ADJUST", function()
+    it("need an award id and a reason for an undo", function()
+      for _, field in ipairs({ "awardId", "reason" }) do
+        local payload = VALID.SR_UNDO()
+        payload[field] = nil
+        assert.is_nil(validate("SR_UNDO", payload), field)
+      end
+    end)
+
+    it("accept +1 and -1 only for an adjustment, with a reason", function()
+      for _, delta in ipairs({ 0, 2, -2, 0.5, "1" }) do
+        local payload = VALID.SR_ADJUST()
+        payload.delta = delta
+        assert.is_nil(validate("SR_ADJUST", payload), tostring(delta))
+      end
+      local payload = VALID.SR_ADJUST()
+      payload.delta = -1
+      assert.are.equal(-1, validate("SR_ADJUST", payload).p.delta)
+      payload.reason = nil
+      assert.is_nil(validate("SR_ADJUST", payload))
+    end)
+
+    it("reject a bad player, week or time on an adjustment", function()
+      for _, change in ipairs({ { player = "Al:ice" }, { week = -1 }, { at = -1 }, { adjustmentId = "a:b" } }) do
+        local payload = VALID.SR_ADJUST()
+        for key, value in pairs(change) do
+          payload[key] = value
+        end
+        assert.is_nil(validate("SR_ADJUST", payload))
+      end
+    end)
+  end)
+
+  it("ignores the removed council messages like any unknown type", function()
+    for _, messageType in ipairs({ "LOOT_SESSION", "LOOT_CANDIDATE", "LOOT_VOTE", "LOOT_AWARD" }) do
+      local _, reason = validate(messageType, { rosterId = "r1" })
+      assert.are.equal("unknown_type", reason)
+    end
   end)
 end)

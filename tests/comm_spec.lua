@@ -23,6 +23,8 @@ local function load_addon()
     "Domain/IntelModel",
     "Domain/GuildKosService",
     "Domain/ReadinessRules",
+    "Domain/LootModel",
+    "Domain/LootService",
     "Sync/Codec",
     "Domain/LfgModel",
     "Sync/Protocol",
@@ -30,6 +32,7 @@ local function load_addon()
     "Sync/OutboundQueue",
     "Sync/SyncRules",
     "Sync/EventSync",
+    "Sync/LootSync",
     "Sync/PvPSync",
     "Sync/BlacklistSync",
     "Sync/GuildKosSync",
@@ -77,6 +80,10 @@ local function build_env()
     announcements = { items = {}, tombstones = {} },
     announcementChanges = {},
     announced = {},
+    loot = {},
+    lootChanges = {},
+    lootLive = {},
+    eventChanges = {},
     pvpSeason = ns.PvPSeasonSync.NewLedger(),
     seasonChanges = {},
     seasonClosed = {},
@@ -129,6 +136,16 @@ local function build_env()
     roster = env.roster,
     events = env.events,
     tombstones = env.tombstones,
+    loot = env.loot,
+    onLootChange = function(messageType)
+      env.lootChanges[#env.lootChanges + 1] = messageType
+    end,
+    onLootLive = function(messageType, sender, payload)
+      env.lootLive[#env.lootLive + 1] = { messageType, sender, payload }
+    end,
+    onEventChange = function(messageType)
+      env.eventChanges[#env.eventChanges + 1] = messageType
+    end,
     pvpStats = env.pvpStats,
     pvpResets = env.pvpResets,
     onPvPChange = function(messageType)
@@ -3148,6 +3165,228 @@ describe("Comm announcements", function()
       assert.is_true(leader.comm:SendSnapshot("Joiner-Realm"))
       assert.is_true(joiner.comm:HandleMessage(leader.sent[1], "Lead-Realm", "WHISPER"))
       assert.are.equal("Lead-Realm", joiner.announcements.items["a-1"].author)
+    end)
+  end)
+end)
+
+describe("Comm soft reserve loot", function()
+  local env
+  local R = "r1"
+
+  before_each(function()
+    env = build_env()
+    env.roles["Boss-Realm"] = "officer"
+    env.roles["Ann-Realm"] = "roster"
+    env.roles["Rando-Realm"] = "member"
+  end)
+
+  local function catalog(rev)
+    return { rosterId = R, itemId = 10, itemName = "Thunderfury", rev = rev or 1, updatedAt = 100 }
+  end
+
+  it("stores a record from a member who may send it, and tells onLootChange and nobody else", function()
+    assert.is_true(env.comm:HandleMessage(env.wire("SR_CATALOG", catalog()), "Boss-Realm", "GUILD"))
+    assert.are.equal("Thunderfury", env.loot[R].catalog[10].itemName)
+    assert.are.equal("Boss-Realm", env.loot[R].catalog[10].updatedBy)
+    assert.are.same({ "SR_CATALOG" }, env.lootChanges)
+    assert.are.same({}, env.eventChanges)
+  end)
+
+  it("keeps working for the raid operations next to it", function()
+    env.roles["Lead-Realm"] = "rl"
+    local event = { eventId = "ev-1", rev = 1, updatedAt = 10, title = "Molten Core", rosterId = R }
+    assert.is_true(env.comm:HandleMessage(env.wire("EVENT_UPSERT", event, "e1"), "Lead-Realm", "GUILD"))
+    assert.are.same({ "EVENT_UPSERT" }, env.eventChanges)
+    assert.are.same({}, env.lootChanges)
+  end)
+
+  it("drops a record from somebody who may not send it, or that nobody knows", function()
+    local ok, reason = env.comm:HandleMessage(env.wire("SR_CATALOG", catalog(), "a"), "Rando-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("forbidden", reason)
+    ok, reason = env.comm:HandleMessage(env.wire("SR_CATALOG", catalog(), "b"), "Stranger-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("unknown_sender", reason)
+    assert.are.same({}, env.lootChanges)
+    assert.is_nil(next(env.loot))
+  end)
+
+  it("refuses a record for another roster from a raid leader of this one", function()
+    env.roles["Lead-Realm"] = "rl"
+    local payload = catalog()
+    payload.rosterId = "r2"
+    local ok, reason = env.comm:HandleMessage(env.wire("SR_CATALOG", payload), "Lead-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("other_roster", reason)
+  end)
+
+  it("hands the live messages to onLootLive without storing them", function()
+    local item = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, itemName = "Thunderfury" }
+    local response = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, response = "ms" }
+    assert.is_true(env.comm:HandleMessage(env.wire("SR_ITEM", item, "i"), "Boss-Realm", "GUILD"))
+    assert.is_true(env.comm:HandleMessage(env.wire("SR_RESPONSE", response, "r"), "Ann-Realm", "GUILD"))
+    assert.are.equal("SR_ITEM", env.lootLive[1][1])
+    assert.are.equal("Boss-Realm", env.lootLive[1][2])
+    assert.are.equal("SR_RESPONSE", env.lootLive[2][1])
+    assert.are.equal("Ann-Realm", env.lootLive[2][2])
+    assert.are.same({}, env.lootChanges)
+    assert.are.same({}, env.eventChanges)
+    assert.is_nil(next(env.loot))
+  end)
+
+  it("drops the live messages of somebody without the right", function()
+    local item = { rosterId = R, sessionId = "s1", openId = "o1", itemId = 10, itemName = "Thunderfury" }
+    local ok, reason = env.comm:HandleMessage(env.wire("SR_ITEM", item), "Ann-Realm", "GUILD")
+    assert.is_false(ok)
+    assert.are.equal("forbidden", reason)
+    assert.are.same({}, env.lootLive)
+  end)
+
+  it("sends each record as a message the protocol accepts, keyed so a newer one replaces a waiting one", function()
+    local author = build_env()
+    local ctx = {
+      loot = author.loot,
+      tombstones = author.tombstones,
+      role = "officer",
+      actor = "Me-Realm",
+      rosterId = R,
+      week = 5,
+      now = function()
+        return 100
+      end,
+      newId = function()
+        return "id-" .. #author.sent
+      end,
+    }
+    local item = assert(ns.LootService.AddCatalogItem(ctx, R, { itemId = 10, itemName = "Thunderfury" }))
+    local reserve = assert(ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 10 } }))
+    local hard = assert(ns.LootService.SetHardReserve(ctx, R, { itemId = 11, role = "tank" }))
+    local season = assert(ns.LootService.SetSeasonStart(ctx, R, 3))
+    local session = assert(ns.LootService.OpenSession(ctx, R, { attendees = { "Ann-Realm" } }))
+    local award = assert(ns.LootService.RecordAward(ctx, R, {
+      sessionId = session.sessionId,
+      itemId = 10,
+      winner = "Ann-Realm",
+      tier = "sr",
+      snapshot = { stage = "sr", proposed = "Ann-Realm", candidates = {} },
+    }))
+    local adjustment = assert(ns.LootService.Adjust(ctx, R, "Ann-Realm", 1, "late"))
+    assert(ns.LootService.UndoAward(ctx, R, award.awardId, "wrong"))
+    assert(ns.LootService.RemoveCatalogItem(ctx, R, 10))
+    assert(ns.LootService.RemoveHardReserve(ctx, R, 11))
+
+    local comm = author.comm
+    assert.is_true(comm:SendLootCatalog(R, 10, item))
+    assert.is_true(comm:SendLootReserve(R, "Ann-Realm", reserve))
+    assert.is_true(comm:SendLootHard(R, 11, hard))
+    assert.is_true(comm:SendLootSeason(R, season))
+    assert.is_true(comm:SendLootSession(R, session))
+    assert.is_true(comm:SendLootAward(R, award))
+    assert.is_true(comm:SendLootAdjust(R, adjustment))
+    assert.is_true(comm:SendLootUndo(R, award))
+    assert.is_true(comm:SendLootCatalogDelete(R, 10))
+    assert.is_true(comm:SendLootHardDelete(R, 11))
+    assert.is_true(comm:SendLootItem(R, session.sessionId, "o1", 10, "Thunderfury"))
+    assert.is_true(comm:SendLootResponse(R, session.sessionId, "o1", 10, "ms"))
+
+    local types = {}
+    for _, text in ipairs(author.sent) do
+      local message = assert(Protocol.Validate(author.codec:Decode(text)))
+      types[#types + 1] = message.t
+    end
+    assert.are.same({
+      "SR_CATALOG",
+      "SR_RESERVE",
+      "SR_HARD",
+      "SR_SEASON",
+      "SR_SESSION",
+      "SR_AWARD",
+      "SR_ADJUST",
+      "SR_UNDO",
+      "SR_CATALOG",
+      "SR_HARD",
+      "SR_ITEM",
+      "SR_RESPONSE",
+    }, types)
+  end)
+
+  it("does not send an undo of an award that was not undone, nor a removal that left no tombstone", function()
+    local award = { awardId = "a1", rev = 1, updatedAt = 1 }
+    assert.are.same({ false, "not_undone" }, { env.comm:SendLootUndo(R, award) })
+    assert.are.same({ false, "no_tombstone" }, { env.comm:SendLootCatalogDelete(R, 10) })
+    assert.are.same({ false, "no_tombstone" }, { env.comm:SendLootHardDelete(R, 10) })
+    assert.are.equal(0, #env.sent)
+  end)
+
+  it("does not queue a live message during a lockdown", function()
+    env.locked = true
+    local ok = env.comm:SendLootItem(R, "s1", "o1", 10, "Thunderfury")
+    assert.is_not_true(ok and #env.sent > 0)
+  end)
+
+  describe("in a snapshot", function()
+    local leader
+
+    before_each(function()
+      leader = build_env()
+      leader.ownRole = "officer"
+      env.roles["Lead-Realm"] = "officer"
+      local ctx = {
+        loot = leader.loot,
+        tombstones = leader.tombstones,
+        role = "officer",
+        actor = "Lead-Realm",
+        rosterId = R,
+        week = 5,
+        now = function()
+          return 100
+        end,
+        newId = function()
+          return "id-1"
+        end,
+      }
+      assert(ns.LootService.AddCatalogItem(ctx, R, { itemId = 10, itemName = "Thunderfury" }))
+      assert(ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 10 }, role = "dps" }))
+      assert(ns.LootService.SetSeasonStart(ctx, R, 3))
+    end)
+
+    it("gives a late joiner the loot records, and tells onLootChange once", function()
+      assert.is_true(leader.comm:SendSnapshot("Joiner-Realm"))
+      assert.is_true(env.comm:HandleMessage(leader.sent[1], "Lead-Realm", "WHISPER"))
+      assert.are.equal("Thunderfury", env.loot[R].catalog[10].itemName)
+      assert.are.same({ 10 }, env.loot[R].reserves["Ann-Realm"].items)
+      assert.are.equal("dps", env.loot[R].reserves["Ann-Realm"].role)
+      assert.are.equal(3, env.loot[R].season.startWeek)
+      assert.are.same({ "SYNC_DATA" }, env.lootChanges)
+    end)
+
+    it("applies them under the role and the roster of the sender of the snapshot", function()
+      env.rosters.r2 = { id = "r2", name = "Alts", rev = 1, updatedAt = 1 }
+      env.members["Lead-Realm"] = { role = "rl", rosterId = "r2" }
+      env.roles["Lead-Realm"] = "rl"
+      assert.is_true(leader.comm:SendSnapshot("Joiner-Realm"))
+      assert.is_true(env.comm:HandleMessage(leader.sent[1], "Lead-Realm", "WHISPER"))
+      -- a raid leader of another roster cannot bring in the loot of this one
+      assert.is_nil(next(env.loot))
+      assert.are.same({}, env.lootChanges)
+    end)
+
+    it("sends no loot when the client keeps none", function()
+      local plain = build_env()
+      plain.ownRole = "officer"
+      plain.events["ev-1"] = {
+        eventId = "ev-1",
+        title = "Molten Core",
+        status = "open",
+        rev = 1,
+        updatedAt = 1,
+        attendance = {},
+        assignments = {},
+      }
+      assert.is_true(plain.comm:SendSnapshot("Joiner-Realm"))
+      assert.is_true(env.comm:HandleMessage(plain.sent[1], "Lead-Realm", "WHISPER"))
+      assert.is_nil(next(env.loot))
+      assert.are.same({}, env.lootChanges)
     end)
   end)
 end)

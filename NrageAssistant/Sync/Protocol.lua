@@ -648,6 +648,222 @@ local function validateAnnouncementDelete(payload)
   return { id = payload.id, rev = payload.rev, updatedAt = payload.updatedAt }
 end
 
+-- Soft Reserve 2 +1 loot (protocol 1.19, docs/LOOT_SR_PLAN.md). Every record is validated by LootModel; who may send it
+-- is decided by the receiver (LootSync) from its own guild roster. The author is never in a payload: it is the sender.
+-- A removal (`del` = true) carries the `rev` of the tombstone it leaves and no `updatedAt`.
+local function lootRoster(payload)
+  return isId(payload.rosterId)
+end
+
+local function validateLootRevision(payload, removal)
+  if removal then
+    return isInt(payload.rev, 1, MAX_REV)
+  end
+  return validateRevision(payload)
+end
+
+-- The weeks a reservation has held each item since, parallel to its items.
+local function validateReserveWeeks(weeks, items)
+  if type(weeks) ~= "table" or #weeks ~= #items then
+    return nil
+  end
+  local clean = {}
+  for index = 1, #items do
+    if not ns.LootModel.IsWeek(weeks[index]) then
+      return nil
+    end
+    clean[index] = weeks[index]
+  end
+  for key in pairs(weeks) do
+    if type(key) ~= "number" or key < 1 or key > #items then
+      return nil
+    end
+  end
+  return clean
+end
+
+local function validateSrReserve(payload)
+  if not (lootRoster(payload) and validateRevision(payload) and ns.LootModel.IsPlayerKey(payload.player)) then
+    return nil
+  end
+  local clean = ns.LootModel.ValidateReserve({ items = payload.items, role = payload.role })
+  if not clean then
+    return nil
+  end
+  clean.weeks = validateReserveWeeks(payload.weeks, clean.items)
+  if not clean.weeks then
+    return nil
+  end
+  clean.rosterId, clean.player, clean.rev, clean.updatedAt =
+    payload.rosterId, payload.player, payload.rev, payload.updatedAt
+  return clean
+end
+
+local function validateSrCatalog(payload)
+  local removal = payload.del == true
+  if not (lootRoster(payload) and validateLootRevision(payload, removal) and ns.LootModel.IsItemId(payload.itemId)) then
+    return nil
+  end
+  if removal then
+    return { rosterId = payload.rosterId, itemId = payload.itemId, del = true, rev = payload.rev }
+  end
+  local clean = ns.LootModel.ValidateCatalogItem({ itemId = payload.itemId, itemName = payload.itemName })
+  if not clean then
+    return nil
+  end
+  clean.rosterId, clean.rev, clean.updatedAt = payload.rosterId, payload.rev, payload.updatedAt
+  return clean
+end
+
+local function validateSrHard(payload)
+  local removal = payload.del == true
+  if not (lootRoster(payload) and validateLootRevision(payload, removal) and ns.LootModel.IsItemId(payload.itemId)) then
+    return nil
+  end
+  if removal then
+    return { rosterId = payload.rosterId, itemId = payload.itemId, del = true, rev = payload.rev }
+  end
+  local clean = ns.LootModel.ValidateHardReserve(payload)
+  if not clean then
+    return nil
+  end
+  clean.rosterId, clean.rev, clean.updatedAt = payload.rosterId, payload.rev, payload.updatedAt
+  return clean
+end
+
+local function validateSrSeason(payload)
+  if not (lootRoster(payload) and validateRevision(payload)) then
+    return nil
+  end
+  local clean = ns.LootModel.ValidateSeason(payload)
+  if not clean then
+    return nil
+  end
+  clean.rosterId, clean.rev, clean.updatedAt = payload.rosterId, payload.rev, payload.updatedAt
+  return clean
+end
+
+-- A whole session record: opened (no `closedAt`) or closed.
+local function validateSrSession(payload)
+  if not (lootRoster(payload) and isId(payload.sessionId) and validateRevision(payload)) then
+    return nil
+  end
+  if not (ns.LootModel.IsWeek(payload.week) and isInt(payload.openedAt, 0, MAX_TIMESTAMP)) then
+    return nil
+  end
+  local clean = ns.LootModel.ValidateSession({ eventId = payload.eventId, attendees = payload.attendees })
+  if not clean then
+    return nil
+  end
+  if payload.closedAt ~= nil then
+    if not isInt(payload.closedAt, 0, MAX_TIMESTAMP) then
+      return nil
+    end
+    clean.closedAt = payload.closedAt
+  end
+  clean.rosterId, clean.sessionId, clean.week, clean.openedAt =
+    payload.rosterId, payload.sessionId, payload.week, payload.openedAt
+  clean.rev, clean.updatedAt = payload.rev, payload.updatedAt
+  return clean
+end
+
+-- Live: an item was opened for the raid (drives the popups). Never stored.
+local function validateSrItem(payload)
+  if not (lootRoster(payload) and isId(payload.sessionId) and isId(payload.openId)) then
+    return nil
+  end
+  if not (ns.LootModel.IsItemId(payload.itemId) and isText(payload.itemName, ns.Constants.LOOT_ITEM_NAME_MAX)) then
+    return nil
+  end
+  return {
+    rosterId = payload.rosterId,
+    sessionId = payload.sessionId,
+    openId = payload.openId,
+    itemId = payload.itemId,
+    itemName = payload.itemName,
+  }
+end
+
+-- Live: what a raid member answers to an open item. The player is the sender. Never stored.
+local function validateSrResponse(payload)
+  if not (lootRoster(payload) and isId(payload.sessionId) and isId(payload.openId)) then
+    return nil
+  end
+  if not (ns.LootModel.IsItemId(payload.itemId) and ns.LootModel.IsResponse(payload.response)) then
+    return nil
+  end
+  return {
+    rosterId = payload.rosterId,
+    sessionId = payload.sessionId,
+    openId = payload.openId,
+    itemId = payload.itemId,
+    response = payload.response,
+  }
+end
+
+-- A confirmed award with its snapshot. `since` is the week the consumed reservation was made, `undone` (a snapshot of
+-- the history only) the reason of an undo that already happened and `undoneAt` its time.
+local function validateSrAward(payload)
+  if not (lootRoster(payload) and isId(payload.awardId) and validateRevision(payload)) then
+    return nil
+  end
+  if not (ns.LootModel.IsWeek(payload.week) and isInt(payload.at, 0, MAX_TIMESTAMP)) then
+    return nil
+  end
+  local clean = ns.LootModel.ValidateAward(payload)
+  if not clean then
+    return nil
+  end
+  local proposed = clean.snapshot.proposed
+  if proposed ~= nil and proposed ~= clean.winner and clean.override == nil then
+    return nil
+  end
+  if payload.since ~= nil then
+    if not ns.LootModel.IsWeek(payload.since) then
+      return nil
+    end
+    clean.since = payload.since
+  end
+  if payload.undone ~= nil then
+    if not (isText(payload.undone, ns.Constants.LOOT_REASON_MAX) and isInt(payload.undoneAt, 0, MAX_TIMESTAMP)) then
+      return nil
+    end
+    clean.undone, clean.undoneAt = payload.undone, payload.undoneAt
+  end
+  clean.rosterId, clean.awardId, clean.week, clean.at = payload.rosterId, payload.awardId, payload.week, payload.at
+  clean.rev, clean.updatedAt = payload.rev, payload.updatedAt
+  return clean
+end
+
+local function validateSrUndo(payload)
+  if not (lootRoster(payload) and validateRevision(payload)) then
+    return nil
+  end
+  local clean = ns.LootModel.ValidateUndo(payload)
+  if not clean then
+    return nil
+  end
+  clean.rosterId, clean.rev, clean.updatedAt = payload.rosterId, payload.rev, payload.updatedAt
+  return clean
+end
+
+local function validateSrAdjust(payload)
+  if not (lootRoster(payload) and isId(payload.adjustmentId) and validateRevision(payload)) then
+    return nil
+  end
+  if not (ns.LootModel.IsWeek(payload.week) and isInt(payload.at, 0, MAX_TIMESTAMP)) then
+    return nil
+  end
+  local clean = ns.LootModel.ValidateAdjustment(payload)
+  if not clean then
+    return nil
+  end
+  clean.rosterId, clean.adjustmentId, clean.week, clean.at =
+    payload.rosterId, payload.adjustmentId, payload.week, payload.at
+  clean.rev, clean.updatedAt = payload.rev, payload.updatedAt
+  return clean
+end
+
 local VALIDATORS = {
   HELLO = validateHello,
   PROFILE = validateProfile,
@@ -689,6 +905,16 @@ local VALIDATORS = {
   RANK_MAP = validateRankMap,
   ANN = validateAnnouncement,
   ANN_DEL = validateAnnouncementDelete,
+  SR_RESERVE = validateSrReserve,
+  SR_CATALOG = validateSrCatalog,
+  SR_HARD = validateSrHard,
+  SR_SEASON = validateSrSeason,
+  SR_SESSION = validateSrSession,
+  SR_ITEM = validateSrItem,
+  SR_RESPONSE = validateSrResponse,
+  SR_AWARD = validateSrAward,
+  SR_UNDO = validateSrUndo,
+  SR_ADJUST = validateSrAdjust,
 }
 
 function Protocol.Build(messageType, payload, id)

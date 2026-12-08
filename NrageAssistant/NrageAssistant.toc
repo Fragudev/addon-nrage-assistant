@@ -42,6 +42,7 @@ Domain\EventModel.lua
 Domain\EventService.lua
 Domain\LootModel.lua
 Domain\LootService.lua
+Domain\LootSession.lua
 Domain\ReportService.lua
 Domain\Diagnostics.lua
 Domain\TemplateService.lua
@@ -87,6 +88,7 @@ Sync\Inbox.lua
 Sync\OutboundQueue.lua
 Sync\SyncRules.lua
 Sync\EventSync.lua
+Sync\LootSync.lua
 Sync\PvPSync.lua
 Sync\BlacklistSync.lua
 Sync\GuildKosSync.lua

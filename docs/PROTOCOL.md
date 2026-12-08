@@ -40,7 +40,8 @@ How Nrage Assistant clients talk to each other. The limits quoted here are the v
   `party` of an open `LFG_POST`; minor 13 added the rank map (`RANK_MAP`, see *Rank mapping*); minor 14 added the announcement messages (`ANN`, `ANN_DEL`, see *Announcements*); minor 15 added `PVP_PROGRESS`, the optional `queue` of `PVP_LEDGER_REQ`, claims in the
   ledger catch-up between approvers, the `bg_played` goal kind and the optional goal fields below; minor 16 added the
   optional `zone` of `LAYER_STATE`; minor 17 added the `duel_wins` mission kind and the duel evidence row (see *PvP seasons*); minor 18 added raid posts to
-  `LFG_POST` (the `raid` kind and its `size`, see *Groups*).
+  `LFG_POST` (the `raid` kind and its `size`, see *Groups*); minor 19 added the Soft Reserve loot messages (`SR_RESERVE`, `SR_CATALOG`,
+  `SR_HARD`, `SR_SEASON`, `SR_SESSION`, `SR_ITEM`, `SR_RESPONSE`, `SR_AWARD`, `SR_UNDO`, `SR_ADJUST`, see *Soft reserve loot*).
 - `id` is 1 to 40 characters from `[A-Za-z0-9_-]`; a `(sender, id)` pair is processed once (a bounded cache of the
   last 200).
 
@@ -88,8 +89,18 @@ the length given by the model (title 60, encounter 60, item name 60, reason 100,
 | `PVP_LEDGER_REQ` | guild | optional `seasonId`, `count`, `digest`, optional `queue` (the requester approves claims) | anyone |
 | `PVP_LEDGER_DATA` | whisper | optional `seasonId`, `page`, `pages`, `items[]` (`{ t, p, by }`) | gm, cogm (checked before decoding) |
 | `RANK_MAP` | guild | `rev`, `updatedAt`, `ranks[]` (up to 9 rows `{ i, r, n }`: rank index 1 to 9, role, rank name 1 to 32 bytes; see *Rank mapping*) | the guild master (rank index 0) or a cogm by the map the receiver holds |
+| `SR_RESERVE` | guild | `rosterId`, `player` (the character name as the guild roster writes it, no `:`), `items[]` (0 to 2 distinct item ids, 1 to 9999999), `weeks[]` (the lockout week each item has been reserved since, one per item), optional `role` (`tank`, `heal` or `dps`: the main role), `rev`, `updatedAt` | anyone with a roster rank for themselves (`player` is the sender); officer and rl of the roster for another player, admin for any roster; refused while a session of the roster is open |
+| `SR_CATALOG` | guild | `rosterId`, `itemId`, and either `itemName` (1 to 80 bytes, plain text), `rev`, `updatedAt`, or `del` = true with the `rev` of the tombstone (no `updatedAt`) | officer and rl of the roster, admin |
+| `SR_HARD` | guild | `rosterId`, `itemId`, and either `players[]` (up to 20 character names) and/or `role`, `rev`, `updatedAt`, or `del` = true with the `rev` of the tombstone | officer and rl of the roster, admin |
+| `SR_SEASON` | guild | `rosterId`, `startWeek` (0 to 100000), `rev`, `updatedAt` | officer and rl of the roster, admin |
+| `SR_SESSION` | guild | `rosterId`, `sessionId`, optional `eventId`, `week`, `openedAt`, optional `closedAt` (a closed session), `attendees[]` (up to 60 character names), `rev`, `updatedAt`: the whole record each time | officer and rl of the roster, admin; only one open session per roster |
+| `SR_ITEM` | guild | live: `rosterId`, `sessionId`, `openId`, `itemId`, `itemName` (1 to 80 bytes): an item was opened for the raid; never stored | officer and rl of the roster, admin |
+| `SR_RESPONSE` | guild | live: `rosterId`, `sessionId`, `openId`, `itemId`, `response` (`take`, `pass`, `ms` or `os`); the player is the sender; never stored | anyone with a roster rank, in the roster |
+| `SR_AWARD` | guild | `rosterId`, `awardId`, `sessionId`, `itemId`, `tier` (`hr`, `sr`, `ms`, `os` or `free`), optional `winner` (only a `free` award has none), optional `override` (reason, 1 to 100 bytes), `snapshot{stage, proposed, candidates[]}` (up to 60 `{ player, response, roll, bonus, plusOnes }`), `week`, `at`, optional `since` (the week the consumed reservation dated from), optional `undone` and `undoneAt` (a snapshot item of an undone award), `rev`, `updatedAt` | officer and rl of the roster, admin |
+| `SR_UNDO` | guild | `rosterId`, `awardId`, `reason` (1 to 100 bytes), `rev`, `updatedAt` | officer and rl of the roster, admin |
+| `SR_ADJUST` | guild | `rosterId`, `adjustmentId`, `player`, `delta` (+1 or -1), `reason` (1 to 100 bytes), `week`, `at`, `rev`, `updatedAt` | officer and rl of the roster, admin |
 | `SYNC_REQ` | guild | none | anyone |
-| `SYNC_DATA` | whisper | `items[]`, a list of `{ t, p }` raid, PvP, blacklist, readiness rules, roster or rank map messages (a `PVP_STATS` item also carries `owner`, a `BLACKLIST_UPSERT` item `addedBy` and `addedAt`) | rl, admin (checked before decoding) |
+| `SYNC_DATA` | whisper | `items[]`, a list of `{ t, p }` raid, loot, PvP, blacklist, readiness rules, roster or rank map messages (a `PVP_STATS` item also carries `owner`, a `BLACKLIST_UPSERT` item `addedBy` and `addedAt`) | rl, admin (checked before decoding) |
 
 `guid` is deliberately never sent. Intel sightings are not in this table: they use their own prefix, see *Enemy sightings* below.
 
@@ -159,6 +170,39 @@ inbox. The kill is validated and then ignored: the Recent kills list only holds 
 ## Removed message types
 
 `LAYER_STATE` and `LAYER_SWAP` are no longer known: a current client drops them as `unknown_type`, without an error and without a reply.
+
+## Soft reserve loot
+
+Protocol minor version 19. The loot system of docs/LOOT_SR_PLAN.md: everything belongs to one **roster** (`rosterId`), and
+the receiver checks that the sender may act on it from its own guild roster and roster assignments (a raid leader or
+officer only on their own roster, `gm` and `cogm` on any; a sender with no roster gets nothing). Older clients drop the
+types with `unknown_type`. The council messages `LOOT_SESSION`, `LOOT_CANDIDATE`, `LOOT_VOTE` and `LOOT_AWARD` are gone and are
+dropped the same way.
+
+- **Records** (`SR_RESERVE`, `SR_CATALOG`, `SR_HARD`, `SR_SEASON`, `SR_SESSION`, `SR_AWARD`, `SR_UNDO`, `SR_ADJUST`) are
+  stored in `db.global.loot[rosterId]`; the standings (+1 counts, roll bonuses) are derived from them and never sent.
+  They follow the conflict rules above. The author of every record is the sender, never a field of the payload. The `+1`
+  of an award is the rule of its `tier` (only an unreserved main spec win), never taken from the wire. An award that
+  names somebody other than its `snapshot.proposed` needs an `override` reason.
+- **Live messages** (`SR_ITEM`, `SR_RESPONSE`) drive the popup of an item that is being rolled for. They are never stored,
+  never part of a snapshot or an import, and a client that is not running a loot session ignores `SR_RESPONSE`. Rolls are not
+  synced at all: the loot master reads them from `CHAT_MSG_SYSTEM`, and the award `snapshot` carries the final values.
+- **Reservations are locked while a session of the roster is open:** `SR_RESERVE` is refused with `locked` by the receiver
+  (and by the sender's own client) from the open `SR_SESSION` to the closing one. Only one session per roster is open at a
+  time: a second open `SR_SESSION` is refused with `already_open`.
+- **Awards and reservations.** A received `SR_AWARD` takes the won item out of the reservation of the winner and a received
+  `SR_UNDO` puts it back (with the week in `since`), exactly as the awarding client did, so no `SR_RESERVE` is sent
+  during an open session. A snapshot carries state instead: its `SR_AWARD` items never touch reservations, and an undone award is
+  one `SR_AWARD` item with `undone` and `undoneAt`.
+- **Removals** (`del` = true on `SR_CATALOG` and `SR_HARD`) leave the tombstones `LC:<rosterId>:<itemId>` and
+  `LH:<rosterId>:<itemId>`; an upsert whose `rev` does not exceed the tombstone's is dropped (`tombstoned`).
+- **Bounds** (`Constants.lua`): 300 catalog items, 100 hard reserve entries (20 players each), 100 reservations, 60 sessions
+  (60 attendees each), 1000 awards (60 candidates in the snapshot of each) and 300 adjustments per roster, and 20 rosters with loot.
+- **Snapshot.** A snapshot (`SYNC_DATA`) carries the loot records of every roster, up to 400 of them, after the other parts: the
+  configuration first (season, catalog, hard reserves, reservations and the removals), then the newest history (sessions,
+  awards, adjustments). Every item is applied as if the sender of the snapshot had sent it, so only what that sender may author for
+  its own roster counts. The text export can carry them too (`Transfer.Export` with the loot table); an import needs a context that
+  keeps loot.
 
 ## Groups
 
@@ -560,7 +604,7 @@ seconds after login and whenever a scan finds a change.
 ## Deletions
 
 A `DELETE` removes the record and leaves a **tombstone** (`E:<eventId>` or `A:<eventId>:<assignmentId>`; the
-blacklist has its own, see above) with the
+blacklist has its own, see above, and so has the loot: `LC:` and `LH:`, see *Soft reserve loot*) with the
 deleted revision plus one. An upsert whose `rev` does not exceed the tombstone's is dropped, so a stale message
 cannot bring deleted data back; on a tie the delete wins. A newer revision does resurrect the record. Tombstones
 are bounded (500) and expire after 30 days.
@@ -583,7 +627,7 @@ are bounded (500) and expire after 30 days.
 2. A raid leader or admin answers, after a random 1 to 10 second delay and at most once a minute per requester,
    by whispering `SYNC_DATA`: the 20 most recent events with their attendance and assignments, plus every tombstone. If it does not fit, the number of events is halved until it does. When the answering
    leader is a `gm` or `cogm`, the snapshot also carries the newest announcements and their removals (see *Announcements*),
-   which shrink with the events.
+   which shrink with the events, and the newest loot records (see *Soft reserve loot*), which shrink with them too.
 3. The requester decodes it only if the whisper comes from someone whose role allows managing events, and applies
    every item as if that leader had sent it, through the same validation, authority and conflict rules.
 
@@ -600,13 +644,13 @@ text export.
 
 ## Limits on stored data
 
-30 announcements (and 200 announcement tombstones), 20 rosters, 1000 role and roster assignments, 100 events, 60 attendance rows and 50 assignments per event, 500 received profiles, 1000 PvP records and 1000 reset floors, 200 blacklist entries, 20 templates.
+30 announcements (and 200 announcement tombstones), 20 rosters (and the loot of up to 20 of them, see *Soft reserve loot*), 1000 role and roster assignments, 100 events, 60 attendance rows and 50 assignments per event, 500 received profiles, 1000 PvP records and 1000 reset floors, 200 blacklist entries, 20 templates.
 PvP seasons: 60 seasons, 50 missions per season, 3000 grants per season (never evicted), 3000 voids, 3000 rejections,
 300 queued claims (20 per player), 50 finals, 20 officers with 10 intervals each, 10 deliveries per season. Events are purged 90 days after their start.
 
 ## Text import and export
 
 `NRAGE1:` followed by LibSerialize, LibDeflate and the print encoding of `{ items = { { t, p } ... } }`, the same
-raid items a snapshot carries (never PvP records or the blacklist: an imported `PVP_STATS`, `PVP_RESET` or
+raid items a snapshot carries, and the loot records when the export is given the loot table (never PvP records or the blacklist: an imported `PVP_STATS`, `PVP_RESET` or
 `BLACKLIST_*` item is skipped). Import requires the manage-events role, accepts at most 32 KB of text, 256 KB decoded and
 3000 items, and applies each item like a received message, with the sender `import`.
