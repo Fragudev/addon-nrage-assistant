@@ -1,0 +1,27 @@
+README.md
+  s_245ed9d22446d0::t_f9eb2532838995 5,37,105,107-110
+docs/API_NOTES.md
+  s_245ed9d22446d0::t_df76380d3b2c56 268-273
+docs/CURSEFORGE_DESCRIPTION.md
+  s_245ed9d22446d0::t_48470c8987a60d 4,55-61
+docs/PRIVACY.md
+  s_245ed9d22446d0::t_738477776ae430 35,47,54,99-102
+docs/USER_GUIDE.md
+  s_245ed9d22446d0::t_7c0beaf15a1ae8 4,99,101,208-261,329,433-486
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a40bbbca7a6c070271beeaf03e0f5ee160b2e520",
+  "prompts": {},
+  "sessions": {
+    "s_245ed9d22446d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "03c50c9b-9cea-440b-b472-4c51cc430f0c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Francis Gutiérrez <fragudev@gmail.com>"
+    }
+  }
+}
