@@ -1,0 +1,19 @@
+release-notes/v1.22.0.md
+  s_245ed9d22446d0::t_eb0a8ea9066899 1-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "540b87ccbc183a73582c628f00428bb44ff494e6",
+  "prompts": {},
+  "sessions": {
+    "s_245ed9d22446d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "03c50c9b-9cea-440b-b472-4c51cc430f0c",
+        "model": "unknown"
+      },
+      "human_author": "Francis Gutiérrez <fragudev@gmail.com>"
+    }
+  }
+}
