@@ -1,7 +1,7 @@
 # Nrage Assistant: user guide
 
 Guild coordination for Nrage: your character sheet, raid readiness, raid events with attendance and
-assignments, and the loot council. Everything here is for **Alliance characters of the Nrage guild on the PvP
+assignments, and soft-reserve loot. Everything here is for **Alliance characters of the Nrage guild on the PvP
 ruleset**; on any other character the addon switches itself off and says why once.
 
 > The addon is in beta. Open questions and things still to be verified in game are tracked as issues.
@@ -96,9 +96,9 @@ client checks the sender against its own copy of the guild roster.
 | Emperador, Comandante | gm, cogm | everything, for every roster: events, loot, rosters and members, the readiness rules, moderation, removing players from the blacklist, all of the PvP seasons and publishing announcements |
 | Oficial | officer | events and loot of their own roster, plus everything a member can |
 | Raid Lider | rl | events and loot of their own roster, plus everything a member can |
-| Raider | roster | put yourself forward for loot (in your roster), plus everything a member can |
+| Raider | roster | reserve loot items and answer loot popups (in your roster), plus everything a member can |
 | Soldado | member | see shared data, edit and publish your own sheet, add players to the blacklist |
-| Alter | alter | the same as a member, except putting yourself forward for loot |
+| Alter | alter | the same as a member, except reserving loot items and answering loot popups |
 
 A rank with any other name counts as **Alter**, until the guild master or a co-guild master saves a rank mapping (see
 *If you rename a guild rank* below), which follows the rank position instead of its name.
@@ -205,40 +205,60 @@ listed, so unknown data never improves or worsens anyone's numbers. Planned and 
   checked exactly like data received over the guild channel: it never overwrites newer edits, and importing the same
   text twice changes nothing. Imported data stays on your client.
 
-## Loot council
+## Loot
 
-Sessions belong to a raid event. They are opened **after the encounter**: while chat messaging is locked down
-the addon refuses, because the session could not be announced.
+Loot is per roster and uses a soft reserve system (2 +1). The officers apply the
+rules below; the addon computes them and keeps the record.
 
-When a session opens, the members of that event's roster (and the guild master) get the **Nrage Loot** card with
-the item and the buttons *Main spec*, *Off spec*, *Other* and *Pass*. A click puts you forward with your declared
-role (or your class) as the spec; nothing is sent before that. Several items stack in the same card (the newest on
-top, three at a time, the rest scroll) and a thin bar under each one shows the time left. The card never appears
-during an encounter lockdown (it waits) and does not pop up for sessions that were already open when you logged in.
-*Hide* (the cross) puts it away without passing: the items come back with the next session or from the Loot tab.
-An item you do not answer is passed on after 60 seconds (only on your screen; nothing is sent).
-The Loot tab remains for choosing a different spec or adding an upgrade.
+### How an item is given out
 
-GM, Officer and RL ranks also get the **Nrage Loot Council** voting window, which opens by itself when a session
-opens. It shows the same candidates table as the Loot tab (name, response, spec, upgrade and votes) with *Vote* and
-*Award* buttons, *Close without awarding*, and, when several sessions are open, a list on the left to switch between
-them. Click a column title to sort by it (again to reverse), and use the dropdown to see only main spec, off spec
-or other. *Award* asks for a reason and then *Confirm award* before it gives the item away. Votes follow
-the guild's visibility setting, and the window waits during an encounter lockdown. The Loot tab has an
-*Open the voting window* button to bring it back. The item's level and slot show under its name
-when the client knows them. It does not show equipped gear yet.
-Windows remember where you leave them and how big they are.
+When the loot master opens an item in a loot session, the first step that finds a winner decides it:
 
-The **Loot** tab does all of this from the window. Pick the event, and each session shows its item, candidates,
-votes and decision. Anyone can apply to an open session with a spec and the *Apply: main / off / other* buttons
-(the upgrade field is optional). Council and admins also get *Vote*, *Award* (with a reason) and *Close without
-awarding*, and a field to paste or shift-click an item link to open a session. Controls your role does not allow
-are not shown. At the bottom, *Show the minutes* lists every closed session of the event with what was decided and
-why (never who voted for whom). Raid leaders, council and admins can change their vote; awarding closes the session.
+1. **Hard reserve.** Items the officers assigned to a player or a role. Only those players are asked (Take or Pass).
+   One taker wins; several roll among themselves. No +1.
+2. **Soft reserve.** Players who reserved the item roll for it. Each roll is added to that reservation's bonus, which
+   is +30 for every attended week without winning it. The highest total wins; a tie is rolled again. Winning uses up
+   the reservation and resets its bonus. No +1.
+3. **Main Spec.** Everybody else answers Main Spec, Off Spec or Pass. Among the Main Spec answers, the players with
+   the fewest +1 in the current season are kept, and `/roll` decides a tie. The winner gets +1.
+4. **Off Spec.** `/roll` among the Off Spec answers. No +1.
+5. **Free.** If nobody wants the item, the loot master decides what happens to it (for example disenchant, bank or a
+   free roll). No +1.
 
-Votes are open: they are visible to everyone while a session is open, and the guild chose it that way. Addon
-messages are not confidential, so a secret vote could not be guaranteed anyway. A late joiner receives the minutes (awards and open sessions), not the votes of past
-sessions.
+If only one eligible player is left at any step, that player is proposed without a roll. Nothing is recorded until an
+officer confirms the proposed winner. An officer can give the item to another player instead, but must write a reason;
+that override is recorded as such.
+
+### Players
+
+- **Reserves.** In the Loot tab, open the Reserves view. Pick two different items from your roster's item list and
+  declare your main role (tank, heal or dps). Reserve items for your Main Spec. Everybody in the roster sees your
+  reservations.
+- **Weekly.** Reservations stay in place from week to week until you change them. In each lockout week in which you
+  attended a raid of your roster and did not win the reserved item, that item gains +30. A week you miss costs nothing.
+  A changed reservation starts at zero.
+- **Locked during a session.** You cannot change your reservations while a loot session of your roster is open.
+- **Popups.** When an item is opened, answer the popup within about 30 seconds: Take or Pass (hard reserve), Pass (a
+  reserved item you do not want), or Main Spec, Off Spec or Pass (unreserved items).
+- **Rolls.** When asked to roll, type `/roll` in chat. Only the first roll counts, and only if you are eligible for
+  that item and roll within the time window. Players who do not run the addon say MS or OS in raid chat, and the loot
+  master marks them.
+
+### Officers and the loot master
+
+Officers of the roster, the guild master and the co-guild master run the loot:
+
+- **Item catalog.** Add items to the roster's list by item link. Items opened in a loot session are added automatically.
+- **Hard reserves.** Assign an item to players or a role. A hard-reserved item cannot be soft-reserved.
+- **Reservations for others.** Enter reservations and main roles for players who do not run the addon.
+- **Season.** Set the start of the roster's +1 season. A season lasts four lockout weeks. When it ends, every +1 count
+  returns to zero and the history is kept. A new season does not change reservations or bonuses.
+- **Sessions.** Start a session from tonight's calendar event, which sets the roster. Without an event, pick the roster
+  yourself. Open each item as it drops: the addon collects the answers and rolls and proposes a winner, which you
+  confirm or override with a reason.
+- **Corrections.** Undo an award with a reason. Its +1 is reversed, or the bonus and the reservation come back. Add or
+  remove a +1 with a mandatory reason, for example for misconduct or lateness.
+- **History.** Awards, undos and adjustments are listed in the roster's public history, with who, when and why.
 
 ## PvP
 
@@ -306,7 +326,7 @@ retroactively.
 |---|---|---|
 | member | everybody the guild master did not assign a role to | see shared data, edit and publish your own sheet, put yourself forward for loot (in your roster), add players to the blacklist |
 | rl | raid leaders, assigned | everything a member can, plus create and edit events, record attendance and manage assignments, only for the events of their own roster |
-| council | loot council, assigned | everything a member can, plus open loot sessions, vote and award, only for the sessions of their own roster |
+| loot master | officers of the roster, the guild master and co-guild master | everything a member can, plus the loot administration of their own roster: item catalog, hard reserves, season, loot sessions, awards, undos and adjustments |
 | admin | the guild master | everything above for every roster, plus managing rosters and roles, the readiness rules, moderation and removing players from the blacklist, and all of the PvP seasons |
 
 **PvP officer** is not a role but a flag the guild master gives to a player on top of whatever role they have (see *PvP seasons* below). A PvP officer can approve and reject mission claims and mark prizes as delivered, and nothing else.
@@ -410,40 +430,60 @@ listed, so unknown data never improves or worsens anyone's numbers. Planned and 
   checked exactly like data received over the guild channel: it never overwrites newer edits, and importing the same
   text twice changes nothing. Imported data stays on your client.
 
-## Loot council
+## Loot
 
-Sessions belong to a raid event. They are opened **after the encounter**: while chat messaging is locked down
-the addon refuses, because the session could not be announced.
+Loot is per roster and uses a soft reserve system (2 +1). The officers apply the
+rules below; the addon computes them and keeps the record.
 
-When a session opens, the members of that event's roster (and the guild master) get the **Nrage Loot** card with
-the item and the buttons *Main spec*, *Off spec*, *Other* and *Pass*. A click puts you forward with your declared
-role (or your class) as the spec; nothing is sent before that. Several items stack in the same card (the newest on
-top, three at a time, the rest scroll) and a thin bar under each one shows the time left. The card never appears
-during an encounter lockdown (it waits) and does not pop up for sessions that were already open when you logged in.
-*Hide* (the cross) puts it away without passing: the items come back with the next session or from the Loot tab.
-An item you do not answer is passed on after 60 seconds (only on your screen; nothing is sent).
-The Loot tab remains for choosing a different spec or adding an upgrade.
+### How an item is given out
 
-GM, Officer and RL ranks also get the **Nrage Loot Council** voting window, which opens by itself when a session
-opens. It shows the same candidates table as the Loot tab (name, response, spec, upgrade and votes) with *Vote* and
-*Award* buttons, *Close without awarding*, and, when several sessions are open, a list on the left to switch between
-them. Click a column title to sort by it (again to reverse), and use the dropdown to see only main spec, off spec
-or other. *Award* asks for a reason and then *Confirm award* before it gives the item away. Votes follow
-the guild's visibility setting, and the window waits during an encounter lockdown. The Loot tab has an
-*Open the voting window* button to bring it back. The item's level and slot show under its name
-when the client knows them. It does not show equipped gear yet.
-Windows remember where you leave them and how big they are.
+When the loot master opens an item in a loot session, the first step that finds a winner decides it:
 
-The **Loot** tab does all of this from the window. Pick the event, and each session shows its item, candidates,
-votes and decision. Anyone can apply to an open session with a spec and the *Apply: main / off / other* buttons
-(the upgrade field is optional). Council and admins also get *Vote*, *Award* (with a reason) and *Close without
-awarding*, and a field to paste or shift-click an item link to open a session. Controls your role does not allow
-are not shown. At the bottom, *Show the minutes* lists every closed session of the event with what was decided and
-why (never who voted for whom). Raid leaders, council and admins can change their vote; awarding closes the session.
+1. **Hard reserve.** Items the officers assigned to a player or a role. Only those players are asked (Take or Pass).
+   One taker wins; several roll among themselves. No +1.
+2. **Soft reserve.** Players who reserved the item roll for it. Each roll is added to that reservation's bonus, which
+   is +30 for every attended week without winning it. The highest total wins; a tie is rolled again. Winning uses up
+   the reservation and resets its bonus. No +1.
+3. **Main Spec.** Everybody else answers Main Spec, Off Spec or Pass. Among the Main Spec answers, the players with
+   the fewest +1 in the current season are kept, and `/roll` decides a tie. The winner gets +1.
+4. **Off Spec.** `/roll` among the Off Spec answers. No +1.
+5. **Free.** If nobody wants the item, the loot master decides what happens to it (for example disenchant, bank or a
+   free roll). No +1.
 
-Votes are open: they are visible to everyone while a session is open, and the guild chose it that way. Addon
-messages are not confidential, so a secret vote could not be guaranteed anyway. A late joiner receives the minutes (awards and open sessions), not the votes of past
-sessions.
+If only one eligible player is left at any step, that player is proposed without a roll. Nothing is recorded until an
+officer confirms the proposed winner. An officer can give the item to another player instead, but must write a reason;
+that override is recorded as such.
+
+### Players
+
+- **Reserves.** In the Loot tab, open the Reserves view. Pick two different items from your roster's item list and
+  declare your main role (tank, heal or dps). Reserve items for your Main Spec. Everybody in the roster sees your
+  reservations.
+- **Weekly.** Reservations stay in place from week to week until you change them. In each lockout week in which you
+  attended a raid of your roster and did not win the reserved item, that item gains +30. A week you miss costs nothing.
+  A changed reservation starts at zero.
+- **Locked during a session.** You cannot change your reservations while a loot session of your roster is open.
+- **Popups.** When an item is opened, answer the popup within about 30 seconds: Take or Pass (hard reserve), Pass (a
+  reserved item you do not want), or Main Spec, Off Spec or Pass (unreserved items).
+- **Rolls.** When asked to roll, type `/roll` in chat. Only the first roll counts, and only if you are eligible for
+  that item and roll within the time window. Players who do not run the addon say MS or OS in raid chat, and the loot
+  master marks them.
+
+### Officers and the loot master
+
+Officers of the roster, the guild master and the co-guild master run the loot:
+
+- **Item catalog.** Add items to the roster's list by item link. Items opened in a loot session are added automatically.
+- **Hard reserves.** Assign an item to players or a role. A hard-reserved item cannot be soft-reserved.
+- **Reservations for others.** Enter reservations and main roles for players who do not run the addon.
+- **Season.** Set the start of the roster's +1 season. A season lasts four lockout weeks. When it ends, every +1 count
+  returns to zero and the history is kept. A new season does not change reservations or bonuses.
+- **Sessions.** Start a session from tonight's calendar event, which sets the roster. Without an event, pick the roster
+  yourself. Open each item as it drops: the addon collects the answers and rolls and proposes a winner, which you
+  confirm or override with a reason.
+- **Corrections.** Undo an award with a reason. Its +1 is reversed, or the bonus and the reservation come back. Add or
+  remove a +1 with a mandatory reason, for example for misconduct or lateness.
+- **History.** Awards, undos and adjustments are listed in the roster's public history, with who, when and why.
 
 ## PvP
 

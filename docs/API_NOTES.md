@@ -265,6 +265,12 @@ If G1 or G2 fails, Invite does not work for that name. The fallback in the plan,
 `Platform.PrefillChat`, is also unmeasured. Nothing in this section is measured yet, and no result should be written
 here until it is.
 
+## Soft reserve loot (not measured yet)
+
+| # | Question | API | Assumption in the code | Result |
+|---|---|---|---|---|
+| L1 | Does the global `RANDOM_ROLL_RESULT` exist on build 16001, and does `/roll` from every raid member arrive as `CHAT_MSG_SYSTEM`? | `RANDOM_ROLL_RESULT`, `CHAT_MSG_SYSTEM` (`Platform.ParseRoll`) | the global exists and the roll pattern is built from it, never hardcoded; every `/roll` arrives as a system message. If the global is missing or rolls do not arrive, the loot master enters rolls by hand | not measured yet |
+
 ## Guild map (not measured yet)
 
 The guild map (`docs/GUILD_MAP_PLAN.md`) uses the APIs below, none of them measured on Forever. Each is guarded in
