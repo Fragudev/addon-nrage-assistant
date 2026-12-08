@@ -117,6 +117,7 @@ UI\Kit\Shell.lua
 UI\ViewModel.lua
 UI\ViewModelHome.lua
 UI\ViewModelRaid.lua
+UI\ViewModelLoot.lua
 UI\ViewModelGuild.lua
 UI\ViewModelPvP.lua
 UI\ViewModelProfessions.lua
@@ -136,6 +137,7 @@ UI\Tabs\Members.lua
 UI\Tabs\Raid.lua
 UI\Tabs\Events.lua
 UI\Tabs\Loot.lua
+UI\Tabs\LootSession.lua
 UI\Tabs\PvP.lua
 UI\Tabs\PvPAdmin.lua
 UI\Tabs\PvPIntel.lua
@@ -150,6 +152,7 @@ UI\Tabs\Announcements.lua
 UI\Tabs\AnnouncementsAdmin.lua
 UI\PopupFrame.lua
 UI\LfgPopup.lua
+UI\LootPopup.lua
 UI\AnnouncementPopup.lua
 UI\MinimapButton.lua
 UI\GroupsIcon.lua

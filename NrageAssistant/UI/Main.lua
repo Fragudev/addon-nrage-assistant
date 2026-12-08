@@ -332,6 +332,16 @@ UI.BlacklistChanged = throttledRedraw(function()
   return currentTab == "blacklist"
 end, ns.Constants.BLACKLIST_REDRAW_SECONDS)
 
+-- The loot state changed: a stored loot record arrived (`ns.LootChanged`, called by Comm) or the live session moved
+-- (Init subscribes to it). The Loot tab follows, once per interval.
+UI.LootChanged = throttledRedraw(function()
+  return currentTab == "loot"
+end, 1)
+
+function ns.LootChanged()
+  UI.LootChanged()
+end
+
 -- ---------------------------------------------------------------------------------------------------------------
 -- Intel (docs/PVP_INTEL_PLAN.md section 3.4): the compact window, the button by the target frame, the pins and the
 -- Intel sub-tab follow what the lists hold.
@@ -928,6 +938,7 @@ local function importText(text)
   local ctx = {
     events = ns.db.global.events,
     tombstones = ns.db.global.sync.tombstones,
+    loot = ns.db.global.loot,
     now = ns.Platform.ServerTime,
     rosterOf = function()
       return ownRoster
@@ -951,7 +962,8 @@ function UI.ShowTransfer(mode)
     width = 520,
     build = function(stack)
       if mode == "export" then
-        local text, reason = ns.Transfer.Export(TransferLibs(), ns.db.global.events, ns.db.global.sync.tombstones)
+        local text, reason =
+          ns.Transfer.Export(TransferLibs(), ns.db.global.events, ns.db.global.sync.tombstones, ns.db.global.loot)
         Kit.Label(stack, { text = L("Press Ctrl+C to copy"), color = "dim" })
         area = Kit.TextArea(stack, {
           text = text or (L("Export failed: ") .. tostring(reason)),

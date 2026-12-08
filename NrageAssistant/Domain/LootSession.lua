@@ -31,12 +31,6 @@ local C = ns.Constants
 local Model = ns.LootModel
 local Service = ns.LootService
 
--- The only text the controller says to the raid. The caller translates it (deps.translate).
-LootSession.TEXT = {
-  roll = "Roll for %s (1-100): %s",
-  reroll = "Tie, roll again for %s (1-100): %s",
-}
-
 -- The longest line the client sends is 255 characters; a little is kept back.
 local CHAT_LINE_MAX = 250
 
@@ -398,7 +392,10 @@ end
 -- Says it in the raid chat, in as many lines as the names need.
 function LootSession:announce(round, players)
   local item = self.item
-  local template = self.translate(round > 1 and LootSession.TEXT.reroll or LootSession.TEXT.roll)
+  -- The only text the controller says to the raid, translated through the injected function (a literal L() call, so
+  -- the Spanish catalog and its spec see it).
+  local L = self.translate
+  local template = round > 1 and L("Tie, roll again for %s (1-100): %s") or L("Roll for %s (1-100): %s")
   local sent = true
   local line = ""
   -- What is left of a line for the names once the text around them is there.

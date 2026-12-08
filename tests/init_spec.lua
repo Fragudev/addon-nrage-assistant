@@ -1250,6 +1250,24 @@ describe("Init soft reserve loot", function()
     again.restore()
   end)
 
+  it("redraws the Loot tab when the controller moves, and starts the popup over it", function()
+    activate()
+    local redraws, popups = 0, 0
+    env.ns.UI.LootChanged = function()
+      redraws = redraws + 1
+    end
+    env.ns.lootSession:notify("item")
+    assert.are.equal(1, redraws)
+    -- The popup listens too: the second subscriber of the controller.
+    assert.are.equal(2, #env.ns.lootSession.listeners)
+    env.ns.LootPopup.Refresh = function()
+      popups = popups + 1
+    end
+    env.ns.lootSession:notify("incoming")
+    assert.are.equal(2, redraws)
+    assert.are.equal(1, popups)
+  end)
+
   it("takes up the session the player left open before a reload", function()
     env.fire("ADDON_LOADED", "NrageAssistant")
     local me = env.ns.Platform.GetIdentityKey()

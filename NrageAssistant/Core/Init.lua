@@ -1268,6 +1268,11 @@ local function StartLootSession()
     translate = L,
   })
   ns.lootSession:Restore()
+  -- The Loot tab follows the session; the popup asks a member about each item the loot master opens.
+  ns.lootSession:Subscribe(function()
+    ns.UI.LootChanged()
+  end)
+  ns.LootPopup.Start()
 
   local lootFrame = CreateFrame("Frame")
   platform.TryRegisterEvent(lootFrame, "CHAT_MSG_SYSTEM")

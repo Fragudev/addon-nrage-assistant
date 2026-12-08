@@ -1658,8 +1658,8 @@ local function buildRollPattern(format)
 end
 
 local function currentRollPattern()
-  -- Read through _G: the global is only there on the client.
-  local format = _G.RANDOM_ROLL_RESULT
+  -- A client global: nil in the specs and on a client that does not have it.
+  local format = RANDOM_ROLL_RESULT
   if type(format) ~= "string" then
     return nil
   end

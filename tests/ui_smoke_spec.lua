@@ -72,6 +72,9 @@ local function load_window(locale)
     "Domain/InstallDirectory",
     "Domain/AnnouncementModel",
     "Domain/AnnouncementService",
+    "Domain/LootModel",
+    "Domain/LootService",
+    "Domain/LootSession",
     "UI/Kit/Theme",
     "UI/Kit/Pixel",
     "UI/Kit/Shape",
@@ -81,6 +84,7 @@ local function load_window(locale)
     "UI/ViewModel",
     "UI/ViewModelHome",
     "UI/ViewModelRaid",
+    "UI/ViewModelLoot",
     "UI/ViewModelGuild",
     "UI/ViewModelPvP",
     "UI/ViewModelProfessions",
@@ -105,6 +109,7 @@ local function load_window(locale)
     "UI/Tabs/Raid",
     "UI/Tabs/Events",
     "UI/Tabs/Loot",
+    "UI/Tabs/LootSession",
     "UI/Tabs/PvP",
     "UI/Tabs/PvPAdmin",
     "UI/Tabs/PvPIntel",
@@ -178,7 +183,7 @@ local function build(rank, locale)
       return name
     end,
     ServerTime = function()
-      return 1000
+      return env.serverTime or 1000
     end,
     FormatDate = function(timestamp)
       return "date:" .. timestamp
@@ -262,6 +267,7 @@ local function build(rank, locale)
       installs = {},
       announcements = { items = {}, tombstones = {} },
       announcementsSeen = {},
+      loot = {},
     },
   }
   -- The announcements: the real service, over a fake transport that records what it sends.
@@ -377,6 +383,51 @@ local function build(rank, locale)
       return true
     end
   end
+  -- The loot: the real controller over the stored data, with a fake transport that records what it sends, and timers
+  -- that run when a spec says so (`env.lootTimers`).
+  env.lootSent = {}
+  env.lootTimers = {}
+  env.chatLines = {}
+  setmetatable(ns.comm, {
+    __index = function(_, method)
+      if type(method) == "string" and method:find("^SendLoot") then
+        return function(_, ...)
+          env.lootSent[#env.lootSent + 1] = { method = method, args = { ... } }
+          return true
+        end
+      end
+      return nil
+    end,
+  })
+  ns.lootSession = ns.LootSession.New({
+    loot = ns.db.global.loot,
+    tombstones = ns.db.global.sync.tombstones,
+    role = function()
+      return ns.PermissionService.OwnRole(ns.Platform)
+    end,
+    actor = ns.Platform.GetIdentityKey,
+    rosterId = function()
+      return ns.RosterService.RosterOf(ns.db.global.members, ns.db.global.rosters, ns.Platform.GetIdentityKey())
+    end,
+    now = ns.Platform.ServerTime,
+    newId = function()
+      return ns.comm:NextId()
+    end,
+    schedule = function(seconds, fn)
+      env.lootTimers[#env.lootTimers + 1] = { seconds = seconds, fn = fn }
+    end,
+    members = ns.Platform.GetFullGroupNames,
+    comm = ns.comm,
+    chat = function(channel, text)
+      env.chatLines[#env.chatLines + 1] = channel .. ":" .. text
+      return true
+    end,
+    parseRoll = function() end,
+    rollPatternAvailable = function()
+      return env.rollPattern == true
+    end,
+    translate = ns.L,
+  })
   -- The PvP seasons: the real ledger service over a fake guild. `env.asRole` lets a test act as the admin to seed a
   -- season; `env.pvpSent` records what the service sent.
   env.pvpSent = {}
@@ -1800,44 +1851,701 @@ end)
 describe("Window smoke test: Loot", function()
   local env
   local LINK = "|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury]|h|r"
+  local LINK2 = "|cffa335ee|Hitem:17182::::::::60:::::|h[Sulfuras]|h|r"
+  local R = "r1"
+  local ME = "Leader-Realm"
 
   after_each(function()
     pcall(env.close)
   end)
 
-  it("shows the placeholder, and no strip while nothing was looted", function()
-    env = build("Roster")
-    env.open("loot")
-    assert.is_truthy(env.text():find("The new loot system is coming.", 1, true))
-    assert.is_nil(env.text():find("Last boss loot", 1, true))
-  end)
+  -- A week of the lockout calendar, so the clock gives real week numbers.
+  local function at_week(current)
+    local Constants = current.ns.Constants
+    current.serverTime = Constants.LOOT_WEEK_EPOCH + 8 * Constants.LOOT_WEEK_SECONDS + 3600
+  end
 
-  it("shows the strip of the last boss loot, read-only", function()
-    env = build("Council")
-    env.ns.Platform.LootWindowAvailable = function()
-      return true
-    end
-    env.ns.bossLoot = { { link = LINK, icon = "i" } }
-    local loot = env.open("loot")
-    assert.is_truthy(env.text():find("Last boss loot", 1, true))
-    assert.is_truthy(env.find(loot, "ItemLabel"))
-    assert.is_nil(env.find(loot, "Button", "Open"))
-  end)
+  -- The roster data of an officer who prepared it: two items in the catalog and an item that is hard-reserved.
+  local function seed(current)
+    at_week(current)
+    local counter = 0
+    local ctx = {
+      loot = current.ns.db.global.loot,
+      tombstones = current.ns.db.global.sync.tombstones,
+      role = "gm",
+      actor = "Boss-Realm",
+      rosterId = nil,
+      now = current.ns.Platform.ServerTime,
+      newId = function()
+        counter = counter + 1
+        return "seed" .. counter
+      end,
+      week = 6,
+    }
+    local Service = current.ns.LootService
+    assert(Service.AddCatalogItem(ctx, R, { itemId = 19019, itemName = "Thunderfury" }))
+    assert(Service.AddCatalogItem(ctx, R, { itemId = 17182, itemName = "Sulfuras" }))
+    assert(Service.AddCatalogItem(ctx, R, { itemId = 18000, itemName = "Ashkandi" }))
+    assert(Service.SetHardReserve(ctx, R, { itemId = 18000, role = "tank" }))
+    return ctx
+  end
 
-  it("leaves the strip out when the client cannot read the loot window", function()
-    env = build("Council")
-    env.ns.Platform.LootWindowAvailable = function()
-      return false
+  local function sub(name)
+    env.find(env.page(), "TabStrip").opts.onSelect(name)
+  end
+
+  local function sub_values()
+    local values = {}
+    for _, tab in ipairs(env.find(env.page(), "TabStrip").opts.tabs) do
+      values[#values + 1] = tab.value
     end
-    env.ns.bossLoot = { { link = LINK, icon = "i" } }
-    env.open("loot")
-    assert.is_nil(env.text():find("Last boss loot", 1, true))
-  end)
+    return values
+  end
+
+  -- The table that has a column `key`, and its row `rowKey`.
+  local function row_of(columnKey, rowKey)
+    for _, node in ipairs(env.fake.find_all(env.page(), "Table")) do
+      for _, column in ipairs(node.opts.columns) do
+        if column.key == columnKey then
+          for _, row in ipairs(node.opts.rows) do
+            if row.key == rowKey then
+              return row
+            end
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  local function dropdown(placeholder)
+    for _, node in ipairs(env.fake.find_all(env.page(), "Dropdown")) do
+      if node.opts.placeholder == placeholder then
+        return node
+      end
+    end
+    error("no dropdown " .. placeholder)
+  end
+
+  -- The dropdown that offers `first` as its first item.
+  local function dropdown_of(first)
+    for _, node in ipairs(env.fake.find_all(env.page(), "Dropdown")) do
+      if node.opts.items and node.opts.items[1] and node.opts.items[1].text == first then
+        return node
+      end
+    end
+    error("no dropdown starting with " .. first)
+  end
+
+  local function press_in(root, text)
+    local node = assert(env.fake.find(root, "Button", text), "no button " .. text)
+    return env.fake.press(node)
+  end
 
   it("is not reachable without a roster", function()
     env = build("Norost")
     env.open("loot")
     assert.are.equal("home", env.ns.UI.CurrentTab())
+  end)
+
+  it("gives a roster player Reserves, Standings and History, and no strip while nothing was looted", function()
+    env = build("Roster")
+    seed(env)
+    env.open("loot")
+    assert.are.same({ "reserves", "standings", "history" }, sub_values())
+    assert.is_truthy(env.text():find("My reservations", 1, true))
+    assert.is_nil(env.text():find("Last boss loot", 1, true))
+  end)
+
+  it("gives an officer the item lists and the session as well", function()
+    env = build("Council")
+    env.open("loot")
+    assert.are.same({ "reserves", "standings", "history", "catalog", "session" }, sub_values())
+  end)
+
+  it("says when the roster has no items to reserve", function()
+    env = build("Roster")
+    env.open("loot")
+    assert.is_truthy(env.text():find("The roster has no items yet.", 1, true))
+    assert.is_nil(env.find(env.page(), "Button", "Save reservations"))
+  end)
+
+  it("says so when loot is not running", function()
+    env = build("Council")
+    env.ns.lootSession = nil
+    env.open("loot")
+    assert.is_truthy(env.text():find("Loot is not running.", 1, true))
+  end)
+
+  describe("Reserves", function()
+    it("saves two items and the role of the player and sends it to the guild", function()
+      env = build("Roster")
+      seed(env)
+      env.open("loot")
+      dropdown_of("No item").opts.onChange(19019)
+      env.fake.find_all(env.page(), "Dropdown")[2].opts.onChange(17182)
+      for _, node in ipairs(env.fake.find_all(env.page(), "Segmented")) do
+        if node.opts.items[1].value == "tank" then
+          node.opts.onChange("tank")
+        end
+      end
+      env.press("Save reservations")
+      local reservation = env.ns.db.global.loot[R].reserves[ME]
+      assert.are.same({ 19019, 17182 }, reservation.items)
+      assert.are.equal("tank", reservation.role)
+      assert.are.equal("SendLootReserve", env.lootSent[#env.lootSent].method)
+      assert.are.equal("success", env.banner().opts.kind)
+    end)
+
+    it("shows my reservations with their bonus and everybody's list", function()
+      env = build("Roster")
+      local ctx = seed(env)
+      assert(env.ns.LootService.SetReserve(ctx, R, ME, { items = { 19019 }, role = "dps" }))
+      assert(env.ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 17182 } }))
+      env.open("loot")
+      assert.is_truthy(env.text():find("Thunderfury", 1, true))
+      assert.is_truthy(env.text():find("+0 on the roll", 1, true))
+      assert.is_truthy(env.text():find("Ann-Realm", 1, true))
+      assert.is_truthy(env.text():find("Sulfuras (+0)", 1, true))
+    end)
+
+    it("does not offer the hard-reserved item", function()
+      env = build("Roster")
+      seed(env)
+      env.open("loot")
+      for _, choice in ipairs(dropdown_of("No item").opts.items) do
+        assert.are_not.equal("Ashkandi", choice.text)
+      end
+    end)
+
+    it("is locked while a session of the roster is open", function()
+      env = build("Council")
+      local ctx = seed(env)
+      assert(env.ns.LootService.OpenSession(ctx, R, { attendees = { "Ann-Realm" } }))
+      env.open("loot")
+      assert.is_truthy(env.text():find("reservations are locked", 1, true))
+      assert.is_true(env.find(env.page(), "Button", "Save reservations").opts.disabled)
+      assert.is_true(dropdown_of("No item").opts.disabled)
+    end)
+
+    it("tells why a refusal happened", function()
+      env = build("Roster")
+      seed(env)
+      env.open("loot")
+      env.ns.lootSession.SetReserve = function()
+        return nil, "limit"
+      end
+      env.press("Save reservations")
+      assert.are.equal("danger", env.banner().opts.kind)
+      assert.is_truthy(env.banner().opts.text:find("the limit was reached.", 1, true))
+    end)
+
+    it("lets an officer reserve for a player without the addon", function()
+      env = build("Council")
+      seed(env)
+      env.ns.db.global.members["Ann-Realm"] = { rosterId = R, rev = 1, updatedAt = 1 }
+      env.open("loot")
+      local who = dropdown_of("Me (Leader-Realm)")
+      assert.are.equal("Ann-Realm", who.opts.items[2].value)
+      who.opts.onChange("Ann-Realm")
+      assert.is_truthy(env.text():find("Reservations of Ann-Realm", 1, true))
+      dropdown_of("No item").opts.onChange(19019)
+      env.press("Save reservations")
+      assert.are.same({ 19019 }, env.ns.db.global.loot[R].reserves["Ann-Realm"].items)
+    end)
+
+    it("lets a global officer pick any roster", function()
+      env = build("GM")
+      seed(env)
+      env.open("loot")
+      assert.is_truthy(env.find(env.page(), "Dropdown"))
+      assert.are.equal(R, env.ns.UI.RosterSelection("loot", "loot_view").selected)
+      assert.is_truthy(env.text():find("My reservations", 1, true))
+    end)
+  end)
+
+  describe("Standings and History", function()
+    -- A session in which Ann won an unreserved main spec item and the officer adjusted a +1.
+    local function with_award()
+      local ctx = seed(env)
+      local lootSession = env.ns.lootSession
+      assert(lootSession:StartSession(R))
+      assert(lootSession:OpenItem(19019, "Thunderfury"))
+      assert(lootSession:MarkResponse("Ann-Realm", "ms"))
+      assert(lootSession:CloseResponses())
+      local award = assert(lootSession:Confirm())
+      assert(lootSession:CloseSession())
+      return ctx, award
+    end
+
+    it("lists the +1 of the season and the dates", function()
+      env = build("Council")
+      local ctx = seed(env)
+      assert(env.ns.LootService.SetSeasonStart(ctx, R, 6))
+      with_award()
+      env.open("loot")
+      sub("standings")
+      local text = env.text()
+      assert.is_truthy(text:find("Season: ", 1, true))
+      assert.is_truthy(text:find("Week 3 of 4", 1, true))
+      assert.is_truthy(text:find("Ann-Realm", 1, true))
+      assert.are.equal("1", env.tableRows(1)[1].cells.plusOnes.text)
+    end)
+
+    it("says when the officers have not set the season", function()
+      env = build("Roster")
+      seed(env)
+      env.open("loot")
+      sub("standings")
+      assert.is_truthy(env.text():find("have not set the start of the season", 1, true))
+    end)
+
+    it("sorts when a column header is pressed", function()
+      env = build("Council")
+      local ctx = seed(env)
+      assert(env.ns.LootService.SetReserve(ctx, R, "Bob-Realm", { items = { 19019 } }))
+      assert(env.ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 19019 } }))
+      env.open("loot")
+      sub("standings")
+      local table_node = env.fake.find_all(env.page(), "Table")[1]
+      table_node.opts.onSort("player")
+      table_node = env.fake.find_all(env.page(), "Table")[1]
+      assert.are.equal("player", table_node.opts.sort.key)
+      assert.is_false(table_node.opts.sort.descending)
+      table_node.opts.onSort("player")
+      table_node = env.fake.find_all(env.page(), "Table")[1]
+      assert.is_true(table_node.opts.sort.descending)
+      assert.are.equal("Bob-Realm", table_node.opts.rows[1].cells.player.text)
+    end)
+
+    it("lists the award with who, when and why, and shows its rolls on demand", function()
+      env = build("Council")
+      local _, award = with_award()
+      env.open("loot")
+      sub("history")
+      local rows = env.tableRows(1)
+      assert.are.equal(1, #rows)
+      assert.are.equal("Award: Main Spec", rows[1].cells.what.text)
+      assert.are.equal("Ann-Realm", rows[1].cells.player.text)
+      assert.is_nil(rows[1].detail)
+      rows[1].cells.actions.opts.onClick()
+      rows = env.tableRows(1)
+      assert.is_function(rows[1].detail)
+      local card = env.fake.find(env.page(), "Card") or env.page()
+      rows[1].detail(card)
+      assert.is_truthy(env.fake.find(card, "Table"))
+      assert.is_truthy(award.awardId)
+    end)
+
+    it("undoes an award with a mandatory reason", function()
+      env = build("Council")
+      local _, award = with_award()
+      env.open("loot")
+      sub("history")
+      env.press("Undo")
+      assert.is_truthy(env.ns.Kit.fake.modal)
+      -- Without a reason it is refused and nothing changes.
+      press_in(env.ns.Kit.fake.modal.stack, "Undo")
+      assert.are.equal("danger", env.banner().opts.kind)
+      assert.is_nil(env.ns.db.global.loot[R].awards[award.awardId].undone)
+      env.press("Undo")
+      env.fake.find(env.ns.Kit.fake.modal.stack, "EditBox").opts.onChange("wrong player")
+      press_in(env.ns.Kit.fake.modal.stack, "Undo")
+      assert.are.equal("wrong player", env.ns.db.global.loot[R].awards[award.awardId].undone)
+      assert.are.equal("SendLootUndo", env.lootSent[#env.lootSent].method)
+    end)
+
+    it("adjusts a +1 with a mandatory reason", function()
+      env = build("Council")
+      seed(env)
+      env.ns.db.global.members["Ann-Realm"] = { rosterId = R, rev = 1, updatedAt = 1 }
+      env.open("loot")
+      sub("history")
+      env.press("Apply")
+      assert.are.equal("danger", env.banner().opts.kind)
+      dropdown("Pick a player").opts.onChange("Ann-Realm")
+      env.press("Apply")
+      assert.is_truthy(env.banner().opts.text:find("a reason is required.", 1, true))
+      env.box("Why?").opts.onChange("late")
+      env.press("Apply")
+      assert.are.equal("success", env.banner().opts.kind)
+      local adjustment
+      for _, entry in pairs(env.ns.db.global.loot[R].adjustments) do
+        adjustment = entry
+      end
+      assert.are.equal(1, adjustment.delta)
+      assert.are.equal("late", adjustment.reason)
+    end)
+
+    it("offers no undo and no adjustment to a roster player", function()
+      env = build("Roster")
+      seed(env)
+      env.open("loot")
+      sub("history")
+      assert.is_nil(env.find(env.page(), "Button", "Undo"))
+      assert.is_nil(env.find(env.page(), "Button", "Apply"))
+    end)
+  end)
+
+  describe("Items and hard reserve", function()
+    it("adds an item by link and refuses other text", function()
+      env = build("Council")
+      env.open("loot")
+      sub("catalog")
+      env.box("Paste or shift-click an item link").opts.onChange("nonsense")
+      env.press("Add")
+      assert.are.equal("danger", env.banner().opts.kind)
+      env.box("Paste or shift-click an item link").opts.onChange(LINK)
+      env.press("Add")
+      assert.are.equal("Thunderfury", env.ns.db.global.loot[R].catalog[19019].itemName)
+      assert.are.equal("SendLootCatalog", env.lootSent[#env.lootSent].method)
+    end)
+
+    it("removes an item", function()
+      env = build("Council")
+      seed(env)
+      env.open("loot")
+      sub("catalog")
+      row_of("remove", "19019").cells.remove.opts.onClick()
+      assert.is_nil(env.ns.db.global.loot[R].catalog[19019])
+      assert.are.equal("SendLootCatalogDelete", env.lootSent[#env.lootSent].method)
+    end)
+
+    it("saves a hard reserve for a role and players, and edits and removes it", function()
+      env = build("Council")
+      seed(env)
+      env.ns.db.global.members["Ann-Realm"] = { rosterId = R, rev = 1, updatedAt = 1 }
+      env.open("loot")
+      sub("catalog")
+      env.press("Save hard reserve")
+      assert.are.equal("danger", env.banner().opts.kind)
+      dropdown("Pick an item").opts.onChange(19019)
+      dropdown("Add a player").opts.onChange("Ann-Realm")
+      env.press("Add player")
+      env.press("Save hard reserve")
+      assert.are.same({ "Ann-Realm" }, env.ns.db.global.loot[R].hard[19019].players)
+      assert.are.equal("SendLootHard", env.lootSent[#env.lootSent].method)
+      assert.is_truthy(env.text():find("Ann-Realm", 1, true))
+      -- A role-only entry, from the editor of an existing one.
+      row_of("edit", "18000").cells.edit.opts.onClick()
+      assert.are.equal(18000, dropdown("Pick an item").opts.value)
+      row_of("removeHard", "19019").cells.removeHard.opts.onClick()
+      assert.is_nil(env.ns.db.global.loot[R].hard[19019])
+    end)
+
+    it("saves a hard reserve with a role only", function()
+      env = build("Council")
+      seed(env)
+      env.open("loot")
+      sub("catalog")
+      dropdown("Pick an item").opts.onChange(19019)
+      dropdown_of("No role").opts.onChange("heal")
+      env.press("Save hard reserve")
+      assert.are.equal("heal", env.ns.db.global.loot[R].hard[19019].role)
+    end)
+
+    it("sets the start of the season", function()
+      env = build("Council")
+      seed(env)
+      env.open("loot")
+      sub("catalog")
+      local choices = env.fake.find_all(env.page(), "Dropdown")
+      local season
+      for _, node in ipairs(choices) do
+        if node.opts.items and node.opts.items[1] and tostring(node.opts.items[1].text):find("Week of", 1, true) then
+          season = node
+        end
+      end
+      season.opts.onChange(7)
+      env.press("Set season start")
+      assert.are.equal(7, env.ns.db.global.loot[R].season.startWeek)
+      assert.are.equal("SendLootSeason", env.lootSent[#env.lootSent].method)
+    end)
+
+    it("is not offered to a roster player, even when the sub-view is remembered", function()
+      env = build("Council")
+      env.open("loot")
+      sub("catalog")
+      pcall(env.close)
+      env = build("Roster")
+      env.open("loot")
+      assert.is_nil(env.find(env.page(), "Button", "Save hard reserve"))
+    end)
+  end)
+
+  describe("Session", function()
+    local function start_session()
+      env = build("Council")
+      seed(env)
+      env.open("loot")
+      sub("session")
+    end
+
+    local function open_item(link)
+      env.box("Paste or shift-click an item to open").opts.onChange(link or LINK)
+      env.press("Open item")
+    end
+
+    it("starts a session from tonight's event, preselected, and sends it", function()
+      env = build("Council")
+      seed(env)
+      env.ns.db.global.events["e1"] = event("e1", "Molten Core", { startAt = env.serverTime + 60 })
+      env.open("loot")
+      sub("session")
+      local events = dropdown_of("No event: pick the roster by hand")
+      assert.are.equal("e1", events.opts.value)
+      env.press("Start session")
+      local live = env.ns.lootSession:State().session
+      assert.are.equal("e1", live.eventId)
+      assert.are.equal(R, live.rosterId)
+      assert.are.equal("SendLootSession", env.lootSent[#env.lootSent].method)
+      assert.is_truthy(env.text():find("Molten Core", 1, true))
+    end)
+
+    it("starts a session by hand with no event", function()
+      start_session()
+      env.press("Start session")
+      assert.is_nil(env.ns.lootSession:State().session.eventId)
+      assert.is_truthy(env.text():find("Session without a calendar event", 1, true))
+    end)
+
+    it("does not start a second session of the roster", function()
+      env = build("Council")
+      local ctx = seed(env)
+      assert(env.ns.LootService.OpenSession(ctx, R, { attendees = { "Ann-Realm" } }))
+      env.open("loot")
+      sub("session")
+      assert.is_truthy(env.text():find("already open", 1, true))
+      assert.is_nil(env.find(env.page(), "Button", "Start session"))
+    end)
+
+    it("opens an item by link, refuses other text, and closes the session", function()
+      start_session()
+      env.press("Start session")
+      env.box("Paste or shift-click an item to open").opts.onChange("nonsense")
+      env.press("Open item")
+      assert.are.equal("danger", env.banner().opts.kind)
+      open_item()
+      assert.are.equal("Thunderfury", env.ns.lootSession:State().item.itemName)
+      assert.is_truthy(env.text():find("Collecting answers", 1, true))
+      assert.is_truthy(env.text():find("Answers close in", 1, true))
+      assert.is_truthy(env.ns.db.global.loot[R].catalog[19019])
+      env.press("Close session")
+      assert.is_nil(env.ns.lootSession:State().session)
+      assert.is_truthy(env.find(env.page(), "Button", "Start session"))
+    end)
+
+    it("marks the answers of players without the addon, resolves and confirms the winner", function()
+      start_session()
+      env.press("Start session")
+      open_item()
+      assert.is_truthy(row_of("mark", "Ann-Realm"))
+      row_of("mark", "Ann-Realm").cells.mark.opts.onChange("ms")
+      env.press("Close answers")
+      assert.is_truthy(env.text():find("Winner proposed", 1, true))
+      assert.is_truthy(env.text():find("Proposed: Ann-Realm", 1, true))
+      env.press("Confirm Ann-Realm")
+      local award = env.ns.lootSession:State().item.award
+      assert.are.equal("Ann-Realm", award.winner)
+      assert.is_truthy(env.text():find("Awarded to Ann-Realm (Main Spec)", 1, true))
+      assert.are.equal("SendLootAward", env.lootSent[#env.lootSent].method)
+    end)
+
+    it("asks for the rolls when the client reports none, and proposes once they are in", function()
+      start_session()
+      env.press("Start session")
+      open_item()
+      row_of("mark", "Ann-Realm").cells.mark.opts.onChange("ms")
+      row_of("mark", "Leader-Realm").cells.mark.opts.onChange("ms")
+      env.press("Close answers")
+      assert.is_truthy(env.text():find("This client does not report /roll lines", 1, true))
+      assert.is_nil(env.find(env.page(), "Button", "Confirm Ann-Realm"))
+      -- A roll that is not a number is refused.
+      row_of("enter", "Ann-Realm").cells.enter.opts.onClick()
+      assert.are.equal("danger", env.banner().opts.kind)
+      row_of("enter", "Ann-Realm").cells.roll.opts.onChange("40")
+      row_of("enter", "Ann-Realm").cells.enter.opts.onClick()
+      row_of("enter", "Leader-Realm").cells.roll.opts.onChange("90")
+      row_of("enter", "Leader-Realm").cells.enter.opts.onClick()
+      assert.is_truthy(env.text():find("Proposed: Leader-Realm", 1, true))
+      assert.is_truthy(env.text():find("Resolution: Main Spec", 1, true))
+    end)
+
+    it("asks for the missing rolls when the window ends", function()
+      start_session()
+      env.rollPattern = true
+      env.press("Start session")
+      open_item()
+      row_of("mark", "Ann-Realm").cells.mark.opts.onChange("ms")
+      row_of("mark", "Leader-Realm").cells.mark.opts.onChange("ms")
+      env.press("Close answers")
+      assert.is_truthy(env.text():find("Waiting for /roll", 1, true))
+      for _, timer in ipairs(env.lootTimers) do
+        timer.fn()
+      end
+      env.ns.UI.Redraw()
+      assert.is_truthy(env.text():find("The roll window ended", 1, true))
+    end)
+
+    it("gives the item to somebody else only with a reason", function()
+      start_session()
+      env.press("Start session")
+      open_item()
+      row_of("mark", "Ann-Realm").cells.mark.opts.onChange("ms")
+      env.press("Close answers")
+      dropdown("Pick a player").opts.onChange("Stranger")
+      env.press("Override")
+      assert.are.equal("danger", env.banner().opts.kind)
+      assert.is_truthy(env.banner().opts.text:find("a reason is required.", 1, true))
+      assert.is_nil(env.ns.lootSession:State().item.award)
+      env.box("Why this player?").opts.onChange("he was healing")
+      env.press("Override")
+      local award = env.ns.lootSession:State().item.award
+      assert.are.equal("Stranger", award.winner)
+      assert.are.equal("he was healing", award.override)
+    end)
+
+    it("records an item nobody wanted as free", function()
+      start_session()
+      env.press("Start session")
+      open_item()
+      env.press("Close answers")
+      assert.is_truthy(env.text():find("Nobody wants it.", 1, true))
+      env.press("Record as free")
+      assert.are.equal("free", env.ns.lootSession:State().item.award.tier)
+      assert.is_truthy(env.text():find("Recorded as free", 1, true))
+    end)
+
+    it("cancels the open item without recording anything", function()
+      start_session()
+      env.press("Start session")
+      open_item()
+      env.press("Cancel item")
+      assert.are.equal("cancelled", env.ns.lootSession:State().item.state)
+      assert.is_nil(next(env.ns.db.global.loot[R].awards))
+      assert.is_truthy(env.text():find("Cancelled", 1, true))
+    end)
+
+    it("follows a session that is in another roster", function()
+      env = build("GM")
+      seed(env)
+      env.ns.db.global.rosters["r2"] = { id = "r2", name = "Second", rev = 1, updatedAt = 1 }
+      assert(env.ns.lootSession:StartSession("r2"))
+      env.open("loot")
+      env.ns.UI.nav.rosters = { loot = R }
+      env.ns.UI.Redraw()
+      sub("session")
+      assert.is_truthy(env.text():find("session open in another roster", 1, true))
+      env.press("Close session")
+      assert.is_nil(env.ns.lootSession:State().session)
+    end)
+
+    it("is not offered to a roster player", function()
+      env = build("Roster")
+      env.open("loot")
+      sub("session")
+      assert.is_nil(env.find(env.page(), "Button", "Start session"))
+    end)
+  end)
+
+  describe("the strip of the last boss loot", function()
+    it("shows the strip read-only to a roster player", function()
+      env = build("Roster")
+      env.ns.Platform.LootWindowAvailable = function()
+        return true
+      end
+      env.ns.bossLoot = { { link = LINK, icon = "i" } }
+      local loot = env.open("loot")
+      assert.is_truthy(env.text():find("Last boss loot", 1, true))
+      assert.is_truthy(env.find(loot, "ItemLabel"))
+      assert.is_nil(env.find(loot, "Button", "Add"))
+      assert.is_nil(env.find(loot, "Button", "Open"))
+    end)
+
+    it("lets an officer add an item to the list, and open it once a session is open", function()
+      env = build("Council")
+      at_week(env)
+      env.ns.Platform.LootWindowAvailable = function()
+        return true
+      end
+      env.ns.bossLoot = { { link = LINK, icon = "i" }, { link = LINK2, icon = "j" } }
+      env.open("loot")
+      assert.is_nil(env.find(env.page(), "Button", "Open"))
+      env.press("Add")
+      assert.are.equal("Thunderfury", env.ns.db.global.loot[R].catalog[19019].itemName)
+      assert.are.equal("success", env.banner().opts.kind)
+      assert(env.ns.lootSession:StartSession(R))
+      env.ns.UI.Redraw()
+      env.press("Open")
+      assert.are.equal(19019, env.ns.lootSession:State().item.itemId)
+      assert.is_truthy(env.find(env.page(), "Button", "Close answers"))
+    end)
+
+    it("refuses to open a second item while one is open", function()
+      env = build("Council")
+      at_week(env)
+      env.ns.Platform.LootWindowAvailable = function()
+        return true
+      end
+      env.ns.bossLoot = { { link = LINK, icon = "i" } }
+      assert(env.ns.lootSession:StartSession(R))
+      assert(env.ns.lootSession:OpenItem(17182, "Sulfuras"))
+      env.open("loot")
+      env.press("Open")
+      assert.are.equal("danger", env.banner().opts.kind)
+      assert.is_truthy(env.banner().opts.text:find("an item is already open.", 1, true))
+    end)
+
+    it("leaves the strip out when the client cannot read the loot window", function()
+      env = build("Council")
+      env.ns.Platform.LootWindowAvailable = function()
+        return false
+      end
+      env.ns.bossLoot = { { link = LINK, icon = "i" } }
+      env.open("loot")
+      assert.is_nil(env.text():find("Last boss loot", 1, true))
+    end)
+  end)
+
+  describe("what arrives from the guild", function()
+    it("draws a stored record that arrived while the tab is open", function()
+      env = build("Roster")
+      local ctx = seed(env)
+      env.open("loot")
+      assert.is_nil(env.text():find("Ann-Realm", 1, true))
+      assert(env.ns.LootService.SetReserve(ctx, R, "Ann-Realm", { items = { 19019 } }))
+      env.ns.LootChanged("SR_RESERVE")
+      assert.is_truthy(env.text():find("Ann-Realm", 1, true))
+    end)
+
+    it("draws again when the live session moves", function()
+      env = build("Council")
+      seed(env)
+      env.open("loot")
+      sub("session")
+      assert(env.ns.lootSession:StartSession(R))
+      env.ns.UI.LootChanged()
+      assert.is_truthy(env.find(env.page(), "Button", "Close session"))
+    end)
+
+    it("does nothing while the window is closed or on another tab", function()
+      env = build("Council")
+      env.ns.LootChanged("SR_RESERVE")
+      env.open("home")
+      env.ns.LootChanged("SR_RESERVE")
+      assert.are.equal("home", env.ns.UI.CurrentTab())
+    end)
+  end)
+
+  describe("in Spanish", function()
+    it("writes the tab and the session view in Spanish", function()
+      env = build("Council", "esES")
+      seed(env)
+      env.open("loot")
+      assert.is_truthy(env.text():find("Mis reservas", 1, true))
+      sub("session")
+      assert.is_truthy(env.text():find("Iniciar sesi", 1, true))
+    end)
   end)
 end)
 
