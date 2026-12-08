@@ -1229,6 +1229,66 @@ local function StartBossLoot()
   end)
 end
 
+-- Soft Reserve loot (docs/LOOT_SR_PLAN.md): the controller of the live flow (LootSession). It listens to the /roll
+-- lines the client prints (CHAT_MSG_SYSTEM) and to the raid roster, only while the Loot module is on. The window and
+-- the popup subscribe to it (`ns.lootSession:Subscribe`); a stored loot record that arrives calls
+-- `ns.LootChanged(messageType)`.
+local lootSessionStarted = false
+
+local function StartLootSession()
+  if lootSessionStarted then
+    return
+  end
+  lootSessionStarted = true
+  local platform = ns.Platform
+  ns.lootSession = ns.LootSession.New({
+    loot = ns.db.global.loot,
+    tombstones = ns.db.global.sync.tombstones,
+    role = function()
+      return ns.PermissionService.OwnRole(platform)
+    end,
+    actor = platform.GetIdentityKey,
+    rosterId = function()
+      return ns.RosterService.RosterOf(ns.db.global.members, ns.db.global.rosters, platform.GetIdentityKey())
+    end,
+    now = platform.ServerTime,
+    newId = function()
+      return ns.comm:NextId()
+    end,
+    schedule = C_Timer.After,
+    members = platform.GetFullGroupNames,
+    -- A name in a roll line or in the raid roster, spelled as the guild roster spells it.
+    normalize = function(name)
+      return ns.guildRoster and ns.guildRoster:Canonical(name) or platform.NormalizeName(name)
+    end,
+    comm = ns.comm,
+    chat = platform.SendChatLine,
+    parseRoll = platform.ParseRoll,
+    rollPatternAvailable = platform.RollPatternAvailable,
+    translate = L,
+  })
+  ns.lootSession:Restore()
+  -- The Loot tab follows the session; the popup asks a member about each item the loot master opens.
+  ns.lootSession:Subscribe(function()
+    ns.UI.LootChanged()
+  end)
+  ns.LootPopup.Start()
+
+  local lootFrame = CreateFrame("Frame")
+  platform.TryRegisterEvent(lootFrame, "CHAT_MSG_SYSTEM")
+  platform.TryRegisterEvent(lootFrame, "GROUP_ROSTER_UPDATE")
+  lootFrame:SetScript("OnEvent", function(_, event, text)
+    if not (ns.active and ns.modules:IsEnabled("loot")) then
+      return
+    end
+    if event == "CHAT_MSG_SYSTEM" then
+      ns.lootSession:OnSystemMessage(text)
+    else
+      ns.lootSession:OnGroupChanged()
+    end
+  end)
+end
+
 -- Recipes (plan 3.10): the recipes a profession window shows are read when it opens or changes, kept, and published
 -- when
 -- they differ from the last scan. Only when the client has the profession API (Platform.RecipeScanAvailable); the
@@ -1425,26 +1485,6 @@ end
 local loadedShown = false
 local startupFailureShown = false
 
--- The popups build their controller on every call: once only, like the other Start functions.
-local lootPopupStarted = false
-local votingFrameStarted = false
-
-local function StartLootPopup()
-  if lootPopupStarted then
-    return
-  end
-  lootPopupStarted = true
-  ns.LootPopup.Start()
-end
-
-local function StartVotingFrame()
-  if votingFrameStarted then
-    return
-  end
-  votingFrameStarted = true
-  ns.VotingFrame.Start()
-end
-
 -- The guild roster is built once; a later activation only asks the client for fresh data.
 local function StartGuildRoster()
   if not ns.guildRoster then
@@ -1510,14 +1550,18 @@ local ACTIVATION_STEPS = {
   },
   { name = "roster", run = StartGuildRoster },
   { name = "pvpSeason", run = StartPvPSeason },
-  { name = "lootPopup", run = StartLootPopup },
-  { name = "votingFrame", run = StartVotingFrame },
   { name = "pvp", run = StartPvP },
   { name = "blacklist", run = StartBlacklist },
   { name = "position", run = StartPosition },
   { name = "intel", run = StartIntel },
   { name = "lfg", run = StartLfg },
-  { name = "bossLoot", run = StartBossLoot },
+  {
+    name = "bossLoot",
+    run = function()
+      StartLootSession()
+      StartBossLoot()
+    end,
+  },
   { name = "recipes", run = StartRecipes },
   { name = "autoPublish", run = StartAutoPublish },
   { name = "selfTest", run = ScheduleSelfTest },

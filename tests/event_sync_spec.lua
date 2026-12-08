@@ -80,7 +80,7 @@ describe("EventSync EVENT_UPSERT", function()
     assert.are.equal("received", stored.source)
     assert.are.equal("Leader-Realm", stored.updatedBy)
     assert.are.same({}, stored.attendance)
-    assert.are.same({}, stored.loot)
+    assert.is_nil(stored.loot)
   end)
 
   it("takes the author from the sender, not from anything in the payload", function()
@@ -635,7 +635,7 @@ describe("EventSync rosters", function()
       return sender == "Leader-Realm" and "r1" or nil
     end
     receiver.events["legacy"] =
-      { eventId = "legacy", title = "Old", rev = 1, updatedAt = 1, attendance = {}, assignments = {}, loot = {} }
+      { eventId = "legacy", title = "Old", rev = 1, updatedAt = 1, attendance = {}, assignments = {} }
     local attendance = { eventId = "legacy", characterKey = "Ann-Realm", state = "present", rev = 1, updatedAt = 1 }
     assert.is_true(deliver(receiver, "ATTENDANCE_UPSERT", attendance, "Leader-Realm", "rl"))
     assert.are.equal(

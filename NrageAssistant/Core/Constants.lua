@@ -14,7 +14,7 @@ end
 
 ns.Constants = {
   ADDON_PREFIX = "NRAGE",
-  SCHEMA_VERSION = 21,
+  SCHEMA_VERSION = 22,
 
   GUILD_NAME = "Nrage",
   -- Measured on the Forever live client with /nrage debug identity. The beta guild had another id.
@@ -36,7 +36,7 @@ ns.Constants = {
 
   -- Wire protocol. Major mismatches are rejected; minor versions only add optional fields.
   PROTOCOL_MAJOR = 1,
-  PROTOCOL_MINOR = 18,
+  PROTOCOL_MINOR = 19,
   -- Bounds applied before anything is decoded or deserialized from the wire.
   MAX_ENCODED_BYTES = 4096,
   MAX_DECOMPRESSED_BYTES = 32768,
@@ -149,6 +149,34 @@ ns.Constants = {
   EVENT_MAX = 100,
   EVENT_ATTENDANCE_MAX = 60,
   EVENT_ASSIGNMENTS_MAX = 50,
+
+  -- Loot: Soft Reserve 2 +1 (docs/LOOT_SR_PLAN.md). Everything is per roster and bounded.
+  LOOT_RESERVES_PER_PLAYER = 2,
+  LOOT_BONUS_PER_WEEK = 30, -- the roll bonus per attended week without winning a reserved item
+  LOOT_SEASON_WEEKS = 4, -- the +1 counts return to 0 every 4 lockout weeks
+  LOOT_WEEK_SECONDS = 604800,
+  -- Start of lockout week 0: Wednesday 2025-01-01 07:00 UTC (the EU weekly reset). One constant, so a wrong reset
+  -- hour is a one-line fix. week = floor((serverTime - LOOT_WEEK_EPOCH) / LOOT_WEEK_SECONDS).
+  LOOT_WEEK_EPOCH = 1735714800,
+  LOOT_ROLL_WINDOW_SECONDS = 30,
+  LOOT_RESPONSE_SECONDS = 30,
+  LOOT_ITEM_NAME_MAX = 80,
+  LOOT_REASON_MAX = 100,
+  LOOT_CATALOG_MAX = 300,
+  LOOT_HARD_MAX = 100,
+  LOOT_HARD_PLAYERS_MAX = 20,
+  LOOT_RESERVE_PLAYERS_MAX = 100,
+  LOOT_SESSIONS_MAX = 60,
+  -- A session open longer than this no longer locks reservations nor blocks a new session: a missed close cannot
+  -- leave a roster locked. Longer than any raid night.
+  LOOT_SESSION_STALE_SECONDS = 12 * 60 * 60,
+  LOOT_ATTENDEES_MAX = 60,
+  LOOT_AWARDS_MAX = 1000,
+  LOOT_ADJUSTMENTS_MAX = 300,
+  LOOT_SNAPSHOT_CANDIDATES_MAX = 60,
+  LOOT_SNAPSHOT_MAX = 400, -- loot records a snapshot for a late joiner carries (config first, then the newest history)
+  LOOT_ROLL_MIN = 1,
+  LOOT_ROLL_MAX = 100, -- the only /roll range the loot rolls accept
   EVENT_RETENTION_SECONDS = 90 * 24 * 3600,
   -- A tombstone outlives the retention of the events (plus a margin), or a client that was away would bring a
   -- deleted record back. The cap leaves room for a busy guild over that time.
@@ -172,18 +200,6 @@ ns.Constants = {
   -- Assignment templates, kept on this client only.
   TEMPLATES_MAX = 20,
   TEMPLATE_NAME_MAX = 40,
-
-  -- Loot council sessions, per event (bounded like everything shared).
-  LOOT_SESSIONS_MAX = 40,
-  LOOT_CANDIDATES_MAX = 40,
-  LOOT_VOTES_MAX = 30,
-  -- "open": council members see who voted for whom while the session is open. Votes are always
-  -- revealed once the session is closed. The guild chose open votes (issue #23). "secret" only hides the counts in
-  -- the window until the session closes: the votes still travel over the guild channel, which is not confidential,
-  -- so it is not a real secret and would need a different message flow (votes sent only to the leader).
-  VOTE_VISIBILITY = "open",
-  -- The loot popup passes for you after this long without an answer (local only: nothing is sent).
-  LOOT_RESPONSE_TIMEOUT_SECONDS = 60,
 
   -- PvP counters: how many days of per-day buckets are kept in the saved data of a character.
   PVP_DAILY_DAYS = 30,

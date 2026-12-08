@@ -126,14 +126,6 @@ describe("Reports and templates in Spanish", function()
     assert.is_truthy(ns.ReportService.DescribeAttendance({}, 0)[1]:find("Aún no se ha celebrado", 1, true))
   end)
 
-  it("writes the loot report", function()
-    local lines = text(ns.ReportService.DescribeLoot({}, { sessions = 2, awarded = 1, notAwarded = 1, open = 0 }))
-    assert.is_truthy(
-      lines:find("Loot: 2 sesión(es), 1 adjudicada(s), 1 cerrada(s) sin adjudicar, 0 aún abierta(s).", 1, true)
-    )
-    assert.are.same({ "Aún no hay sesiones de loot." }, ns.ReportService.DescribeLoot({}, { sessions = 0 }))
-  end)
-
   it("says what applying a template did", function()
     assert.are.equal("3 asignación(es) añadida(s)", ns.TemplateService.Describe({ 1, 2, 3 }, {}))
     assert.are.equal(

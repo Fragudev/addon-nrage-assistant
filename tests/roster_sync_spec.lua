@@ -19,8 +19,6 @@ local function load_addon()
     "Domain/AnnouncementModel",
     "Domain/AnnouncementService",
     "Domain/EventService",
-    "Domain/LootModel",
-    "Domain/LootService",
     "Domain/BlacklistService",
     "Domain/IntelModel",
     "Domain/GuildKosService",
@@ -31,7 +29,6 @@ local function load_addon()
     "Sync/OutboundQueue",
     "Sync/SyncRules",
     "Sync/EventSync",
-    "Sync/LootSync",
     "Sync/PvPSync",
     "Sync/BlacklistSync",
     "Sync/GuildKosSync",
@@ -635,7 +632,6 @@ describe("Rosters through Comm", function()
         updatedAt = 1,
         attendance = {},
         assignments = {},
-        loot = {},
       }
       env.rosters["r-1"] = { id = "r-1", name = "Main", rev = 1, updatedAt = 1 }
       env.members["Ann-Realm"] = { rosterId = "r-1", rev = 1, updatedAt = 1 }
@@ -668,7 +664,6 @@ describe("Rosters through Comm", function()
       updatedAt = 1,
       attendance = {},
       assignments = {},
-      loot = {},
     }
     assert.is_true(env.comm:SendSnapshot("Joiner-Realm"))
     local decoded = env.codec:Decode(env.sent[1].text, {

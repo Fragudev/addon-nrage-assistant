@@ -9,32 +9,6 @@ local UI = {}
 local Kit = ns.Kit
 local L = ns.L
 
--- The loot screens that want to know when loot changes, here or on a received message. Each registers its
--- refresh function; UI.LootChanged calls them all.
-UI.lootListeners = {}
-
-local LOOT_REDRAW_SECONDS = 0.25
-local lootThrottle
-
--- Loot changed here or on a received message (a council opening a session sends a burst): the listeners run at most
--- once per LOOT_REDRAW_SECONDS.
-function UI.LootChanged()
-  lootThrottle = lootThrottle
-    or ns.Throttle.New({
-      run = function()
-        for _, listener in ipairs(UI.lootListeners) do
-          listener()
-        end
-      end,
-      now = function()
-        return ns.Platform.Now()
-      end,
-      schedule = C_Timer.After,
-      interval = LOOT_REDRAW_SECONDS,
-    })
-  lootThrottle:Call()
-end
-
 local PAGE_PAD = { 30, 26, 30, 26 }
 -- The drag handle of the sidebar: how wide it is, and how much of it sits inside the sidebar (the rest overlaps the
 -- padding of the page, so it never covers the scroll bar of the menu).
@@ -357,6 +331,16 @@ end
 UI.BlacklistChanged = throttledRedraw(function()
   return currentTab == "blacklist"
 end, ns.Constants.BLACKLIST_REDRAW_SECONDS)
+
+-- The loot state changed: a stored loot record arrived (`ns.LootChanged`, called by Comm) or the live session moved
+-- (Init subscribes to it). The Loot tab follows, once per interval.
+UI.LootChanged = throttledRedraw(function()
+  return currentTab == "loot"
+end, 1)
+
+function ns.LootChanged()
+  UI.LootChanged()
+end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Intel (docs/PVP_INTEL_PLAN.md section 3.4): the compact window, the button by the target frame, the pins and the
@@ -954,6 +938,7 @@ local function importText(text)
   local ctx = {
     events = ns.db.global.events,
     tombstones = ns.db.global.sync.tombstones,
+    loot = ns.db.global.loot,
     now = ns.Platform.ServerTime,
     rosterOf = function()
       return ownRoster
@@ -977,7 +962,8 @@ function UI.ShowTransfer(mode)
     width = 520,
     build = function(stack)
       if mode == "export" then
-        local text, reason = ns.Transfer.Export(TransferLibs(), ns.db.global.events, ns.db.global.sync.tombstones)
+        local text, reason =
+          ns.Transfer.Export(TransferLibs(), ns.db.global.events, ns.db.global.sync.tombstones, ns.db.global.loot)
         Kit.Label(stack, { text = L("Press Ctrl+C to copy"), color = "dim" })
         area = Kit.TextArea(stack, {
           text = text or (L("Export failed: ") .. tostring(reason)),

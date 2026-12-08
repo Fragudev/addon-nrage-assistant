@@ -9,8 +9,6 @@ local function load_modules()
     "Domain/RecipeService",
     "Domain/EventModel",
     "Domain/EventService",
-    "Domain/LootModel",
-    "Domain/LootService",
     "Domain/ReportService",
   }) do
     assert(loadfile("NrageAssistant/" .. path .. ".lua"))("NrageAssistant", ns)
@@ -21,7 +19,7 @@ end
 local ns = load_modules()
 local Report = ns.ReportService
 
-local function event(id, status, startAt, attendance, loot)
+local function event(id, status, startAt, attendance)
   return {
     eventId = id,
     title = "Raid " .. id,
@@ -29,7 +27,6 @@ local function event(id, status, startAt, attendance, loot)
     startAt = startAt,
     attendance = attendance or {},
     assignments = {},
-    loot = loot or {},
   }
 end
 
@@ -137,58 +134,5 @@ describe("ReportService.DescribeAttendance", function()
     local rows, held = Report.Attendance({ a = event("a", "closed", 1, records({ ["Mia-Realm"] = "unknown" })) })
     local lines = Report.DescribeAttendance(rows, held)
     assert.are.equal("  Mia-Realm: no outcome recorded - unknown 1", lines[2])
-  end)
-end)
-
-describe("ReportService loot", function()
-  local function session(id, itemName, status, award)
-    return {
-      sessionId = id,
-      itemName = itemName,
-      status = status,
-      candidates = {},
-      votes = {},
-      award = award,
-      updatedAt = tonumber(id:match("%d+")),
-    }
-  end
-  local function awarded(target, by)
-    return { characterKey = target, reason = "why", awardedBy = by or "Boss-Realm" }
-  end
-
-  local events = {
-    a = event("a", "closed", 1, nil, {
-      s1 = session("s1", "Alpha", "closed", awarded("Ann-Realm")),
-      s2 = session("s2", "Beta", "closed", awarded("Bob-Realm")),
-      s3 = session("s3", "Gamma", "closed", awarded("Ann-Realm")),
-      s4 = session("s4", "Delta", "closed"),
-    }),
-    b = event("b", "closed", 2, nil, {
-      s5 = session("s5", "Epsilon", "open"),
-    }),
-  }
-
-  it("counts awards per character, most first, with the items in order", function()
-    local rows, totals = Report.Loot(events)
-    assert.are.equal("Ann-Realm", rows[1].characterKey)
-    assert.are.equal(2, rows[1].awards)
-    assert.are.same({ "Alpha", "Gamma" }, rows[1].items)
-    assert.are.equal("Bob-Realm", rows[2].characterKey)
-    assert.are.equal(1, rows[2].awards)
-    assert.are.same({ sessions = 5, awarded = 3, notAwarded = 1, open = 1 }, totals)
-  end)
-
-  it("describes the totals and each character", function()
-    local rows, totals = Report.Loot(events)
-    local lines = Report.DescribeLoot(rows, totals)
-    assert.are.equal("Loot: 5 session(s), 3 awarded, 1 closed without an award, 1 still open.", lines[1])
-    assert.are.equal("  Ann-Realm: 2 - Alpha, Gamma", lines[2])
-    assert.are.equal("  Bob-Realm: 1 - Beta", lines[3])
-  end)
-
-  it("says so when there are no sessions", function()
-    local rows, totals = Report.Loot({ a = event("a", "closed", 1) })
-    assert.are.same({}, rows)
-    assert.are.same({ "No loot sessions yet." }, Report.DescribeLoot(rows, totals))
   end)
 end)

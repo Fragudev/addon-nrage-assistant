@@ -91,7 +91,6 @@ function EventService.Create(ctx, fields)
     attendance = {},
     signups = {},
     assignments = {},
-    loot = {},
   }
   stamp(ctx, event)
   ctx.events[event.eventId] = event
