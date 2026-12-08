@@ -149,6 +149,28 @@ ns.Constants = {
   EVENT_MAX = 100,
   EVENT_ATTENDANCE_MAX = 60,
   EVENT_ASSIGNMENTS_MAX = 50,
+
+  -- Loot: Soft Reserve 2 +1 (docs/LOOT_SR_PLAN.md). Everything is per roster and bounded.
+  LOOT_RESERVES_PER_PLAYER = 2,
+  LOOT_BONUS_PER_WEEK = 30, -- the roll bonus per attended week without winning a reserved item
+  LOOT_SEASON_WEEKS = 4, -- the +1 counts return to 0 every 4 lockout weeks
+  LOOT_WEEK_SECONDS = 604800,
+  -- Start of lockout week 0: Wednesday 2025-01-01 07:00 UTC (the EU weekly reset). One constant, so a wrong reset
+  -- hour is a one-line fix. week = floor((serverTime - LOOT_WEEK_EPOCH) / LOOT_WEEK_SECONDS).
+  LOOT_WEEK_EPOCH = 1735714800,
+  LOOT_ROLL_WINDOW_SECONDS = 30,
+  LOOT_RESPONSE_SECONDS = 30,
+  LOOT_ITEM_NAME_MAX = 80,
+  LOOT_REASON_MAX = 100,
+  LOOT_CATALOG_MAX = 300,
+  LOOT_HARD_MAX = 100,
+  LOOT_HARD_PLAYERS_MAX = 20,
+  LOOT_RESERVE_PLAYERS_MAX = 100,
+  LOOT_SESSIONS_MAX = 60,
+  LOOT_ATTENDEES_MAX = 60,
+  LOOT_AWARDS_MAX = 1000,
+  LOOT_ADJUSTMENTS_MAX = 300,
+  LOOT_SNAPSHOT_CANDIDATES_MAX = 60,
   EVENT_RETENTION_SECONDS = 90 * 24 * 3600,
   -- A tombstone outlives the retention of the events (plus a margin), or a client that was away would bring a
   -- deleted record back. The cap leaves room for a busy guild over that time.

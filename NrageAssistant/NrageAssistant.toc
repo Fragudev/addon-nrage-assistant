@@ -40,6 +40,8 @@ Domain\PvPSeasonService.lua
 Domain\RecipeService.lua
 Domain\EventModel.lua
 Domain\EventService.lua
+Domain\LootModel.lua
+Domain\LootService.lua
 Domain\ReportService.lua
 Domain\Diagnostics.lua
 Domain\TemplateService.lua
